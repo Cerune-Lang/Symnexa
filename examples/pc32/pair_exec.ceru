@@ -1,3 +1,3 @@
-import "pair.ceru" as pair;
+import "lib/pair_link.ceru" as linker;
 
-fn main() -> void { pair::run_pair(true); }
+fn main() -> void { linker::save_executable(); }

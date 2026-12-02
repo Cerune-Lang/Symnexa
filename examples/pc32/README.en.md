@@ -2,6 +2,18 @@
 
 [日本語](README.md)
 
+## Choose a program to run
+
+| File passed to `cerune run` | Input files | Output file |
+| --- | --- | --- |
+| [apply.ceru](apply.ceru) | `input.o` | `text.bin` |
+| [pair.ceru](pair.ceru) | `first.o`, `second.o` | `text.bin` |
+| [pair_exec.ceru](pair_exec.ceru) | `first.o`, `second.o` | `pair.elf` |
+
+[Cerune.toml](Cerune.toml) declares these three entries. With a development build that supports CPS listing, run `cerune project list --manifest examples/pc32/Cerune.toml` to see them.
+
+Each row is one program. Both two-input examples call functions in [lib/pair_link.ceru](lib/pair_link.ceru). The files under `lib/` contain shared functions and types. The `fn main` in each listed file starts the linker example. The `main` symbol read from an input object supplies the entry address of the linked program.
+
 [apply.ceru](apply.ceru) reads the patch location `P`, the referenced symbol location `S`, and the addend `A` from `input.o`. An `R_X86_64_PC32` relocation writes `S + A - P`. The patch is in `.text`. The symbol `anchor` can be in `.text` or in a read-only `PROGBITS` section.
 
 | [Input](input.S) | Calculation | Four bytes written | ELF entry |

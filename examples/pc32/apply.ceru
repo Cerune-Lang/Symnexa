@@ -1,5 +1,5 @@
 import "std:fs::bytes" as fs;
-import "elf.ceru" as elf;
+import "lib/elf.ceru" as elf;
 
 // Place read-only PROGBITS sections in ELF section-table order up to the symbol's section.
 fn rodata_offset(data: [u8], table: u64, wanted: u64) -> i64 {
