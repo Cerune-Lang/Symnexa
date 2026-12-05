@@ -2,6 +2,18 @@
 
 [English](README.en.md)
 
+## 実行するファイルを選ぶ
+
+| `cerune run` に渡すファイル | 読み込むファイル | 保存するファイル |
+| --- | --- | --- |
+| [apply.ceru](apply.ceru) | `input.o` | `text.bin` |
+| [pair.ceru](pair.ceru) | `first.o`、`second.o` | `text.bin` |
+| [pair_exec.ceru](pair_exec.ceru) | `first.o`、`second.o` | `pair.elf` |
+
+[Cerune.toml](Cerune.toml) に3本の入口を登録しています。CPSの一覧表示に対応した開発版では `cerune project list --manifest examples/pc32/Cerune.toml` で確認できます。
+
+各行は1本のプログラムです。2入力の例はどちらも [lib/pair_link.ceru](lib/pair_link.ceru) の関数を呼びます。`lib/` には共有する関数と型を置いています。表のファイルの `fn main` はリンカ例を起動します。以下に出てくるオブジェクト内の `main` は、リンクしたプログラムがどのアドレスから始まるかを示すシンボルです。
+
 [apply.ceru](apply.ceru) は `input.o` の再配置表とシンボル表から、書込み位置 `P`、参照先シンボルの位置 `S`、加数 `A` を読みます。`R_X86_64_PC32` の値は `S + A - P` です。書込み位置は `.text` 内にあり、参照先の `anchor` は `.text` または読み取り専用の `PROGBITS` セクションにあります。
 
 | [入力](input.S) | 式 | 書き込む4バイト | ELFの入口 |

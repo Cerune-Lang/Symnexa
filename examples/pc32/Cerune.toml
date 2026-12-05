@@ -1,0 +1,19 @@
+schema = 1
+
+[project]
+name = "pc32-examples"
+
+[sources]
+roots = ["."]
+
+[targets.single-text]
+kind = "example"
+entry = "apply.ceru"
+
+[targets.pair-text]
+kind = "example"
+entry = "pair.ceru"
+
+[targets.pair-elf]
+kind = "example"
+entry = "pair_exec.ceru"
