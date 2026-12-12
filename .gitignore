@@ -1,0 +1,9 @@
+# Cargo and rust-analyzer output
+/target/
+
+# Linker output from the README example
+/liseos.elf
+
+# Python comparison scripts
+__pycache__/
+*.pyc
