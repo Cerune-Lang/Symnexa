@@ -1,4 +1,4 @@
-import "bytes.ceru" as scan;
+import "std:bytes" as scan;
 import "std:fs::bytes" as fs;
 import "image.ceru" as image;
 

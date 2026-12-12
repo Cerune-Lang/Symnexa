@@ -4,9 +4,9 @@
 
 ## Reading object bytes
 
-Cerune v0.7.0 can pass a borrowed array to [the ELF reader](lib/elf.ceru). Reading each section header now reuses the input. The pair example still binds an object selected by index to a local array before borrowing it.
+Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/46012131eac917bec6ed5b43935552a0727c85fa). Pass a borrowed array to [the ELF reader](lib/elf.ceru). Reading each section header now reuses the input. The pair example still binds an object selected by index to a local array before borrowing it.
 
-[Byte search](lib/bytes.ceru) uses the same functions as [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/b1a8396). Check the ELF prefix with `starts_with`. Search from the symbol name offset to the end of its string table with `find`, then copy the name for later comparison. [The test](compare.py) leaves a zero byte on disk immediately after the declared table. All four routes must report `invalid symbol name` and leave no output file.
+[Byte search](https://github.com/Cerune-Lang/Cerune/blob/46012131eac917bec6ed5b43935552a0727c85fa/src/standard/bytes.ceru) uses the same `std:bytes` module as [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef). Check the ELF prefix with `starts_with`. Search from the symbol name offset to the end of its string table with `find`, then copy the name for later comparison. [The test](compare.py) leaves a zero byte on disk immediately after the declared table. All four routes must report `invalid symbol name` and leave no output file.
 
 ## Choose a program to run
 

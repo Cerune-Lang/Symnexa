@@ -1,4 +1,4 @@
-import "bytes.ceru" as scan;
+import "std:bytes" as scan;
 import "std:option" as opt;
 import "std:fs::bytes" as fs;
 import "elf.ceru" as elf;
