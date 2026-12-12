@@ -1,9 +1,11 @@
+import "bytes.ceru" as scan;
+import "std:option" as opt;
 import "std:fs::bytes" as fs;
 import "elf.ceru" as elf;
 
 type Definition { name: [u8], offset: u64 }
 
-fn is_main(name: [u8]) -> bool {
+fn is_main(borrow name: [u8]) -> bool {
     return array_len(name) == 4 && name[0] == 109 && name[1] == 97 && name[2] == 105 && name[3] == 110;
 }
 
@@ -15,8 +17,9 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
     mut total: u64 = 0;
     for (mut i: i64 = 0; i < 2; i = i + 1) {
         if executable {
+            bytes: [u8] = data[i];
             for (mut j: u64 = 1; j < objects[i].count; j = j + 1) {
-                s: elf::Section = elf::section(data[i], objects[i].table, j);
+                s: elf::Section = elf::section(borrow bytes, objects[i].table, j);
                 if j != objects[i].text_index && (s.flags & 2) != 0 && s.size != 0 {
                     print("expected only text in the load image"); return;
                 }
@@ -33,8 +36,9 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
 
     obj: elf::Object = objects[caller];
     record: i64 = i64(obj.rela.offset);
-    field: u64 = elf::le(data[caller], record, 8);
-    info: u64 = elf::le(data[caller], record + 8, 8);
+    caller_bytes: [u8] = data[caller];
+    field: u64 = elf::le(borrow caller_bytes, record, 8);
+    info: u64 = elf::le(borrow caller_bytes, record + 8, 8);
     symbol: u64 = info >> 32;
     if (info & 4294967295u64) != 2 || !elf::fits(field, 4, obj.text.size) || symbol == 0 || symbol >= obj.sym.size / 24 {
         print("invalid PC32 relocation"); return;
@@ -51,27 +55,30 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
         bytes: [u8] = data[i];
         for (mut j: u64 = 1; j < current.sym.size / 24; j = j + 1) {
             at: i64 = i64(current.sym.offset + 24 * j);
-            section: u64 = elf::le(bytes, at + 6, 2);
+            section: u64 = elf::le(borrow bytes, at + 6, 2);
             binding: u8 = bytes[at + 4] >> 4;
             referenced: bool = i == caller && j == symbol;
             if section == 0 && !referenced { continue; }
-            start: u64 = elf::le(bytes, at, 4);
-            mut end: u64 = start;
-            while end < current.names.size && bytes[i64(current.names.offset + end)] != 0 { end = end + 1; }
-            if end >= current.names.size { print("invalid symbol name"); return; }
-            mut name: [u8] = array_repeat::<u8>(u8(0), i64(end - start));
-            for (mut k: i64 = 0; k < array_len(name); k = k + 1) {
-                name[k] = bytes[i64(current.names.offset + start) + k];
+            start: u64 = elf::le(borrow bytes, at, 4);
+            if start >= current.names.size { print("invalid symbol name"); return; }
+            begin: i64 = i64(current.names.offset + start);
+            limit: i64 = i64(current.names.offset + current.names.size);
+            nul: [u8; 1] = [0u8];
+            mut size: i64 = 0;
+            match scan::find(borrow bytes[begin .. limit], borrow nul) {
+                opt::Option::<i64>::None {} => { print("invalid symbol name"); return; },
+                opt::Option::<i64>::Some { value: offset } => { size = offset; },
             }
+            name: [u8] = array_copy_range(bytes, begin, begin + size);
             if referenced {
                 if section != 0 || array_len(name) == 0 { print("expected a named undefined reference"); return; }
                 wanted = name;
                 continue;
             }
             public_symbol: bool = binding == 1 || binding == 2;
-            main_symbol: bool = is_main(name);
+            main_symbol: bool = is_main(borrow name);
             if array_len(name) == 0 || (!public_symbol && !main_symbol) { continue; }
-            value: u64 = elf::le(bytes, at + 8, 8);
+            value: u64 = elf::le(borrow bytes, at + 8, 8);
             if section != current.text_index || value > current.text.size {
                 print("expected a definition in text"); return;
             }
@@ -103,17 +110,17 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
         }
     }
     place: u64 = starts[caller] + field;
-    addend: i64 = elf::signed64(elf::le(data[caller], record + 16, 8));
+    addend: i64 = elf::signed64(elf::le(borrow caller_bytes, record + 16, 8));
     elf::save_pc32(merged, place, address - i64(place), addend, u64(entry), executable);
 }
 
 fn run_pair(executable: bool) -> void {
     first: [u8] = fs::read_bytes("first.o", 65536);
-    match elf::inspect(first) {
+    match elf::inspect(borrow first) {
         elf::Inspection::Invalid { reason: why } => { print(why); },
         elf::Inspection::Valid { object: a } => {
             second: [u8] = fs::read_bytes("second.o", 65536);
-            match elf::inspect(second) {
+            match elf::inspect(borrow second) {
                 elf::Inspection::Invalid { reason: why } => { print(why); },
                 elf::Inspection::Valid { object: b } => { link([first, second], [a, b], executable); },
             }

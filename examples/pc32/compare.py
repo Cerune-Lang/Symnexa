@@ -90,6 +90,32 @@ def compare(args, root, case, objects, program, symbol, main_offset, field, disp
               f"text_size={len(text)} patch={patch}")
 
 
+def check_string_table(args):
+    """The byte after the string table may be zero. It cannot terminate a name."""
+    with tempfile.TemporaryDirectory(prefix="symnexa-nul-") as tmp:
+        root = Path(tmp)
+        assemble(args, "caller.S", ["-DREF=answer"], root / "first.o")
+        provider = root / "second.o"
+        assemble(args, "provider.S", ["-DDEF=answer"], provider)
+        data = bytearray(provider.read_bytes())
+        table = struct.unpack_from("<Q", data, 40)[0]
+        count = struct.unpack_from("<H", data, 60)[0]
+        sym, = [at for at in range(table, table + 64 * count, 64)
+                if struct.unpack_from("<I", data, at + 4)[0] == 2]
+        names = table + 64 * struct.unpack_from("<I", data, sym + 40)[0]
+        offset, size = struct.unpack_from("<QQ", data, names + 24)
+        start = data.index(b"answer\0", offset, offset + size) - offset
+        # Leave the NUL on disk but outside the declared section.
+        struct.pack_into("<Q", data, names + 32, start + len(b"answer"))
+        provider.write_bytes(data)
+        for command, *options in ROUTES:
+            result = subprocess.run([args.cerune, command, HERE / "pair.ceru", *options,
+                                     "--file-root", root], check=True, capture_output=True, text=True)
+            if result.stdout.splitlines() != ["invalid symbol name"] or (root / "text.bin").exists():
+                raise RuntimeError(f"{command}: unexpected truncated name result {result.stdout!r}")
+        print("string table: all four routes rejected the out-of-section NUL")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cerune", required=True)
@@ -98,6 +124,7 @@ def main():
     parser.add_argument("--objcopy", default="objcopy")
     parser.add_argument("--nm", default="nm")
     args = parser.parse_args()
+    check_string_table(args)
     for case, defines, main_offset, field, displacement in [
         ("forward", [], 1, 2, 2),
         ("backward", ["-DBACKWARD"], 2, 3, -7),
