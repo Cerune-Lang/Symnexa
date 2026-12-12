@@ -1,7 +1,8 @@
+import "bytes.ceru" as scan;
 import "std:fs::bytes" as fs;
 import "image.ceru" as image;
 
-pub fn le(data: [u8], at: i64, width: i64) -> u64 {
+pub fn le(borrow data: [u8], at: i64, width: i64) -> u64 {
     mut n: u64 = 0;
     for (mut i: i64 = width; i > 0; i = i - 1) {
         n = (n << 8) | u64(data[at + i - 1]);
@@ -16,13 +17,13 @@ pub fn fits(offset: u64, size: u64, end: u64) -> bool {
 pub type Section {
     kind: u64, flags: u64, offset: u64, size: u64, link: u64, info: u64, alignment: u64, stride: u64
 }
-pub fn section(data: [u8], table: u64, index: u64) -> Section {
+pub fn section(borrow data: [u8], table: u64, index: u64) -> Section {
     at: i64 = i64(table + index * 64);
     return Section {
-        kind: le(data, at + 4, 4), flags: le(data, at + 8, 8),
-        offset: le(data, at + 24, 8), size: le(data, at + 32, 8),
-        link: le(data, at + 40, 4), info: le(data, at + 44, 4), alignment: le(data, at + 48, 8),
-        stride: le(data, at + 56, 8)
+        kind: le(borrow data, at + 4, 4), flags: le(borrow data, at + 8, 8),
+        offset: le(borrow data, at + 24, 8), size: le(borrow data, at + 32, 8),
+        link: le(borrow data, at + 40, 4), info: le(borrow data, at + 44, 4), alignment: le(borrow data, at + 48, 8),
+        stride: le(borrow data, at + 56, 8)
     };
 }
 
@@ -43,15 +44,16 @@ pub type Object {
 }
 pub enum Inspection { Valid { object: Object }, Invalid { reason: string } }
 
-pub fn inspect(data: [u8]) -> Inspection {
+pub fn inspect(borrow data: [u8]) -> Inspection {
     end: u64 = u64(array_len(data));
-    if end < 64 || data[0] != 127 || data[1] != 69 || data[2] != 76 || data[3] != 70
-        || data[4] != 2 || data[5] != 1 || le(data, 16, 2) != 1 || le(data, 18, 2) != 62 {
+    magic: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
+    if end < 64 || !scan::starts_with(borrow data, borrow magic)
+        || data[4] != 2 || data[5] != 1 || le(borrow data, 16, 2) != 1 || le(borrow data, 18, 2) != 62 {
         return Inspection::Invalid { reason: "expected x86-64 little-endian ET_REL" };
     }
-    table: u64 = le(data, 40, 8);
-    count: u64 = le(data, 60, 2);
-    if table < 64 || count == 0 || le(data, 58, 2) != 64 || !fits(table, count * 64, end) {
+    table: u64 = le(borrow data, 40, 8);
+    count: u64 = le(borrow data, 60, 2);
+    if table < 64 || count == 0 || le(borrow data, 58, 2) != 64 || !fits(table, count * 64, end) {
         return Inspection::Invalid { reason: "invalid section table" };
     }
     mut text_index: u64 = 0;
@@ -59,7 +61,7 @@ pub fn inspect(data: [u8]) -> Inspection {
     mut sym_count: u64 = 0;
     mut rela_index: u64 = 0;
     for (mut i: u64 = 1; i < count; i = i + 1) {
-        s: Section = section(data, table, i);
+        s: Section = section(borrow data, table, i);
         if (s.flags & 6) == 6 {
             if s.kind != 1 || (s.flags & 1) != 0 || text_index != 0 {
                 return Inspection::Invalid { reason: "expected one executable PROGBITS section" };
@@ -76,18 +78,18 @@ pub fn inspect(data: [u8]) -> Inspection {
         if s.kind == 4 { rela_index = i; }
     }
     if text_index == 0 || sym_index == 0 { return Inspection::Invalid { reason: "missing text or symbol table" }; }
-    text: Section = section(data, table, text_index);
-    rela: Section = section(data, table, rela_index);
+    text: Section = section(borrow data, table, text_index);
+    rela: Section = section(borrow data, table, rela_index);
     if rela_index != 0 { sym_index = rela.link; }
     else if sym_count != 1 { return Inspection::Invalid { reason: "expected one symbol table" }; }
     if !fits(text.offset, text.size, end) || (rela_index != 0 && (rela.info != text_index || rela.link >= count
         || rela.stride != 24 || rela.size != 24 || !fits(rela.offset, rela.size, end))) {
         return Inspection::Invalid { reason: "expected one relocation into text" };
     }
-    sym: Section = section(data, table, sym_index);
+    sym: Section = section(borrow data, table, sym_index);
     if sym.kind != 2 || sym.stride != 24 || sym.size % 24 != 0 || sym.link >= count
         || !fits(sym.offset, sym.size, end) { return Inspection::Invalid { reason: "invalid symbol table" }; }
-    names: Section = section(data, table, sym.link);
+    names: Section = section(borrow data, table, sym.link);
     if names.kind != 3 || !fits(names.offset, names.size, end) { return Inspection::Invalid { reason: "invalid string table" }; }
 
     return Inspection::Valid { object: Object { table: table, count: count, text_index: text_index,

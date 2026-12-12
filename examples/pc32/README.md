@@ -2,6 +2,12 @@
 
 [English](README.en.md)
 
+## オブジェクトのバイト列を読む
+
+Cerune v0.7.0 の借用を使い、[ELF の読取り](lib/elf.ceru)では同じ入力を参照して各セクションの位置を読みます。2入力の例では、添字で選んだオブジェクトをいったんローカル配列に取り出してから借ります。
+
+[バイト列検索](lib/bytes.ceru)には [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/b1a8396) と同じ関数を使います。`starts_with` で ELF の先頭を確認し、`find` でシンボル名の開始位置から文字列表の末尾まで NUL を探します。後で照合する名前はコピーして残します。[試験](compare.py)では文字列表の直後に NUL がある入力を作ります。4経路とも `invalid symbol name` と表示し、出力ファイルが残っていなければ合格です。
+
 ## 実行するファイルを選ぶ
 
 | `cerune run` に渡すファイル | 読み込むファイル | 保存するファイル |

@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Cerune-Lang/Cerune
-          ref: 25a6f8f2c6b76c411bedeeb61c4b1a759f37fa11
+          ref: d246d57a934d0ea4e560a810f8b928e824fee16c # v0.7.0
           path: Cerune
       - uses: dtolnay/rust-toolchain@stable
       - name: Build both command-line tools
