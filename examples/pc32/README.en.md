@@ -4,9 +4,21 @@
 
 ## Reading object bytes
 
-Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/46012131eac917bec6ed5b43935552a0727c85fa). Pass a borrowed array to [the ELF reader](lib/elf.ceru). Reading each section header now reuses the input. The pair example still binds an object selected by index to a local array before borrowing it.
+Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85). Pass a borrowed array to [the ELF reader](lib/elf.ceru). Reading each section header now reuses the input. The pair example still binds an object selected by index to a local array before borrowing it.
 
-[Byte search](https://github.com/Cerune-Lang/Cerune/blob/46012131eac917bec6ed5b43935552a0727c85fa/src/standard/bytes.ceru) uses the same `std:bytes` module as [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef). Check the ELF prefix with `starts_with`. Search from the symbol name offset to the end of its string table with `find`, then copy the name for later comparison. [The test](compare.py) leaves a zero byte on disk immediately after the declared table. All four routes must report `invalid symbol name` and leave no output file.
+[Byte search](https://github.com/Cerune-Lang/Cerune/blob/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85/src/standard/bytes.ceru) uses the same `std:bytes` module as [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef). Check the ELF prefix with `starts_with`. Search from the symbol name offset to the end of its string table with `find`, then copy the name for later comparison. [The test](compare.py) leaves a zero byte on disk immediately after the declared table. All four routes must report `invalid symbol name` and leave no output file.
+
+### Which input stopped the program?
+
+[The two-input program](pair.ceru) reads `first.o` and checks its ELF data before opening `second.o`. [The test](compare.py) leaves the second file absent and varies the size of the first file.
+
+| first.o | Reads | Outcome |
+| --- | ---: | --- |
+| 63 bytes | 1 | The program reports a short ELF header as an invalid object |
+| 65,536 bytes | 2 | The first read succeeds and the second reports `not-found` |
+| 65,537 bytes | 1 | The first read reports `limit-exceeded` |
+
+Compare exit status, output, diagnostics and directory contents in HIR, MIR, SSA and the VM with tracing on and off. After a failed read, `cerune debug-trace` identifies the last `read-bytes` site and its caller.
 
 ## Choose a program to run
 
@@ -66,7 +78,7 @@ The entry point is the address of `main` in the table above. For caller-first or
 
 ## Run the comparison
 
-From the Symnexa root on Linux, use Rust, Python 3, Clang, GNU objcopy and nm, and a Cerune compiler with binary file input and output. CI uses [Cerune commit `25a6f8f`](https://github.com/Cerune-Lang/Cerune/commit/25a6f8f2c6b76c411bedeeb61c4b1a759f37fa11). The initial Rust reference was [Symnexa commit `70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb).
+From the Symnexa root on Linux, use Rust, Python 3, Clang, GNU objcopy and nm, and a Cerune compiler with binary file input and output. The initial Rust reference was [Symnexa commit `70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb).
 
 ```sh
 cargo build
