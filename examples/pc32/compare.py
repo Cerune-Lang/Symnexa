@@ -1,5 +1,6 @@
 """Compare one ELF64 PC32 relocation against the Rust LiseOS linker."""
 import argparse
+import json
 import shutil
 import struct
 import subprocess
@@ -116,6 +117,62 @@ def check_string_table(args):
         print("string table: all four routes rejected the out-of-section NUL")
 
 
+def check_file_reads(args):
+    """Check the first failing read without ever creating second.o."""
+    with tempfile.TemporaryDirectory(prefix="symnexa-read-") as tmp:
+        root = Path(tmp)
+        obj = root / "caller.o"
+        assemble(args, "caller.S", ["-DREF=answer"], obj)
+        original = obj.read_bytes()
+        cases = [
+            ("short", original[:63], 1, None),
+            ("at-limit", original.ljust(65536, b"\0"), 2, "not-found"),
+            ("too-long", original.ljust(65537, b"\0"), 1, "limit-exceeded"),
+        ]
+        for label, data, reads, reason in cases:
+            reference = None
+            for route, *options in ROUTES:
+                for traced in (False, True):
+                    directory = root / f"{label}-{'-'.join([route, *options])}-{traced}"
+                    directory.mkdir()
+                    first = directory / "first.o"
+                    first.write_bytes(data)
+                    history = directory.with_suffix(".jsonl")
+                    program = [args.cerune, route, HERE / "pair.ceru", *options,
+                               "--file-root", directory, "--diagnostic-format", "runtime-v1"]
+                    if traced:
+                        program.extend(["--trace", history])
+                    run = subprocess.run(program, capture_output=True, timeout=30)
+                    observed = (run.returncode, run.stdout, run.stderr)
+                    if reference is None:
+                        reference = observed
+                    if observed != reference or list(directory.iterdir()) != [first] or first.read_bytes() != data:
+                        raise RuntimeError(f"{directory.name}: output, diagnostic or files changed")
+                    if reason:
+                        if run.returncode == 0 or run.stdout or f"code={reason}".encode() not in run.stderr:
+                            raise RuntimeError(f"{directory.name}: expected {reason}")
+                    elif observed != (0, b"expected x86-64 little-endian ET_REL\n", b""):
+                        raise RuntimeError(f"{directory.name}: expected an invalid object")
+                    if not traced:
+                        continue
+                    rows = [json.loads(line) for line in history.read_bytes().splitlines()]
+                    calls = [r for r in rows if r["event"] == "call" and r["function"].endswith("_read_bytes")]
+                    if len(calls) != reads:
+                        raise RuntimeError(f"{directory.name}: expected {reads} reads")
+                    replay = json.loads(subprocess.check_output(
+                        [args.cerune, "debug-trace", history], timeout=30))
+                    if replay["recording"] != "complete":
+                        raise RuntimeError(f"{directory.name}: incomplete trace")
+                    if reason:
+                        stop = replay["event"]
+                        position = f"node={stop['node']} file={stop['file']} bytes={stop['start']}..{stop['end']}"
+                        if (stop["event"], stop["operation"], stop["code"]) != ("stop", "read-bytes", reason) or (
+                            position.encode() not in run.stderr or replay["calls"][0]["seq"] != calls[-1]["seq"]
+                        ):
+                            raise RuntimeError(f"{directory.name}: wrong stop or caller")
+            print(f"{label}: {reads} read(s), {reason or 'invalid ELF'}, four routes with and without tracing")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cerune", required=True)
@@ -125,6 +182,7 @@ def main():
     parser.add_argument("--nm", default="nm")
     args = parser.parse_args()
     check_string_table(args)
+    check_file_reads(args)
     for case, defines, main_offset, field, displacement in [
         ("forward", [], 1, 2, 2),
         ("backward", ["-DBACKWARD"], 2, 3, -7),
