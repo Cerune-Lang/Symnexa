@@ -4,9 +4,9 @@
 
 ## オブジェクトのバイト列を読む
 
-[CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/c72fe7a21e3d36e9dfa9c0492743c3eddb8793d8) を用意してください。[ELF の読取り](lib/elf.ceru)では同じ入力を参照して各セクションの位置を読みます。2入力の例では、添字で選んだオブジェクトをいったんローカル配列に取り出してから借ります。
+[CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85) を用意してください。[ELF の読取り](lib/elf.ceru)では同じ入力を参照して各セクションの位置を読みます。2入力の例では、添字で選んだオブジェクトをいったんローカル配列に取り出してから借ります。
 
-[バイト列検索](https://github.com/Cerune-Lang/Cerune/blob/c72fe7a21e3d36e9dfa9c0492743c3eddb8793d8/src/standard/bytes.ceru)には [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef) と同じ `std:bytes` を使います。`starts_with` で ELF の先頭を確認し、`find` でシンボル名の開始位置から文字列表の末尾まで NUL を探します。後で照合する名前はコピーして残します。[試験](compare.py)では文字列表の直後に NUL がある入力を作ります。4経路とも `invalid symbol name` と表示し、出力ファイルが残っていなければ合格です。
+[バイト列検索](https://github.com/Cerune-Lang/Cerune/blob/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85/src/standard/bytes.ceru)には [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef) と同じ `std:bytes` を使います。`starts_with` で ELF の先頭を確認し、`find` でシンボル名の開始位置から文字列表の末尾まで NUL を探します。後で照合する名前はコピーして残します。[試験](compare.py)では文字列表の直後に NUL がある入力を作ります。4経路とも `invalid symbol name` と表示し、出力ファイルが残っていなければ合格です。
 
 ### どちらの入力で止まったかを調べる
 

@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Cerune-Lang/Cerune
-          ref: c72fe7a21e3d36e9dfa9c0492743c3eddb8793d8 # std:bytes, debug-trace for file failures
+          ref: 451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85 # std:bytes, debug-trace for file failures
           path: Cerune
       - uses: dtolnay/rust-toolchain@stable
       - name: Build both command-line tools
