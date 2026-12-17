@@ -2,6 +2,31 @@
 
 [日本語](README.md)
 
+## Compute the displacement
+
+Suppose the target is at offset 19, the field starts at offset 2, and the addend is −4. Both offsets start at zero.
+
+```text
+target − field    addend     signed 32-bit value     little-endian bytes
+    19 − 2       + (−4)    →        13             →    0d 00 00 00
+```
+
+Pass the difference `17` and the addend `-4` to [pc32::encode](lib/pc32.ceru). It returns the displacement and its four bytes, or `Overflow` if the result is outside the signed 32-bit range. The [test](field_test.ceru) covers positive and negative displacements, both limits and their immediate neighbors, and extreme 64-bit operands. It needs no input files.
+
+From the Symnexa root, check the [project](../../Cerune.toml), run the tests on four routes, and inspect the [app's file permissions](../../Cerune.permissions.toml).
+
+```sh
+cerune project check --manifest Cerune.toml --allow-read .
+cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
+cerune project plan pair-exec --manifest Cerune.toml
+```
+
+Once you have assembled the two objects in `pair-input` as shown below, replace `<SHA-256>` with the `permissions-sha256` printed by the last command. This reads `first.o` and `second.o` and creates `pair.elf`.
+
+```sh
+cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions-sha256 <SHA-256> --file-root pair-input
+```
+
 ## Reading object bytes
 
 Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85). Pass a borrowed array to [the ELF reader](lib/elf.ceru). Reading each section header now reuses the input. The pair example still binds an object selected by index to a local array before borrowing it.
@@ -78,11 +103,11 @@ The entry point is the address of `main` in the table above. For caller-first or
 
 ## Run the comparison
 
-From the Symnexa root on Linux, use Rust, Python 3, Clang, GNU objcopy and nm, and a Cerune compiler with binary file input and output. The initial Rust reference was [Symnexa commit `70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb).
+From the Symnexa root on Linux, use Rust, Python 3, Clang, GNU objcopy and nm, and a development build of Cerune with `debug-trace`. The initial Rust reference was [Symnexa commit `70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb).
 
 ```sh
 cargo build
 python3 examples/pc32/compare.py --cerune /path/to/cerune --symnexa target/debug/symnexa
 ```
 
-The [comparison](compare.py) assembles one object per case and feeds identical bytes to the Rust linker and the Cerune HIR, MIR, SSA and VM executors. It extracts the entry and the entire `.text` from the Rust `ET_EXEC` and compares them with the printed entry and the saved bytes. It reads the Rust address of `anchor` with `nm -P` and checks it against the patch location, displacement and addend. Three more inputs cover signed 32-bit overflow, underflow, and a value that overflows only after adding the distance between sections. Rust exits with an error and the Cerune example prints `PC32 overflow` and returns before saving.
+The [comparison](compare.py) assembles one or two objects per case and feeds identical bytes to the Rust linker and the Cerune HIR, MIR, SSA and VM executors. It extracts the entry and the entire `.text` from the Rust `ET_EXEC` and compares them with the printed entry and the saved bytes. It reads the Rust address of `anchor` with `nm -P` and checks it against the patch location, displacement and addend. Three more inputs cover signed 32-bit overflow, underflow, and a value that overflows only after adding the distance between sections. Rust exits with an error and the Cerune example prints `PC32 overflow` and returns before saving.

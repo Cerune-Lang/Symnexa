@@ -2,6 +2,31 @@
 
 [English](README.en.md)
 
+## 参照先までの距離を計算する
+
+例として、参照先がオフセット19、書き込む位置がオフセット2、加数が−4の場合を考えます。位置はどちらも先頭を0とします。
+
+```text
+参照先 − 書込み位置      加数     符号付き32ビット      下位バイトから4バイト
+    19 − 2          + (−4)    →       13          →     0d 00 00 00
+```
+
+[pc32::encode](lib/pc32.ceru) に位置の差 `17` と加数 `-4` を渡すと、変位と4バイトをまとめて返します。32ビットに収まらない場合は `Overflow` を返します。[テスト](field_test.ceru)はファイルを使わず、正負の変位、上限と下限、その1つ外側、64ビットの両端にある値の組合せを検査します。
+
+Symnexaのルートで、[プロジェクト](../../Cerune.toml)の検査、4経路での試験、[アプリのファイル権限](../../Cerune.permissions.toml)の確認ができます。
+
+```sh
+cerune project check --manifest Cerune.toml --allow-read .
+cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
+cerune project plan pair-exec --manifest Cerune.toml
+```
+
+下の手順で `pair-input` に2個のObjectを用意したら、最後のコマンドに表示された `permissions-sha256` を `<SHA-256>` に入れて実行します。入力は `first.o` と `second.o`、新規に作るファイルは `pair.elf` です。
+
+```sh
+cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions-sha256 <SHA-256> --file-root pair-input
+```
+
 ## オブジェクトのバイト列を読む
 
 [CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85) を用意してください。[ELF の読取り](lib/elf.ceru)では同じ入力を参照して各セクションの位置を読みます。2入力の例では、添字で選んだオブジェクトをいったんローカル配列に取り出してから借ります。
@@ -78,7 +103,7 @@ readelf -h -l pair-input/pair.elf
 
 ## 実行する
 
-LinuxでRust、Python 3、Clang、GNU objcopy・nm、バイナリファイルを読めるCeruneを用意し、Symnexaのルートで実行します。Rust版の比較を始めた時点のコミットは [`70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb) です。
+LinuxでRust、Python 3、Clang、GNU objcopy・nm、`debug-trace` を使える開発版Ceruneを用意し、Symnexaのルートで実行します。Rust版の比較を始めた時点のコミットは [`70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb) です。
 
 ```sh
 cargo build
