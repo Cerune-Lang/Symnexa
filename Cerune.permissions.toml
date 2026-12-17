@@ -1,0 +1,13 @@
+schema = 1
+
+[run.apply]
+file-read = ["input.o"]
+file-create = ["text.bin"]
+
+[run.pair]
+file-read = ["first.o", "second.o"]
+file-create = ["text.bin"]
+
+[run.pair-exec]
+file-read = ["first.o", "second.o"]
+file-create = ["pair.elf"]

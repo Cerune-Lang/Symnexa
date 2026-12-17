@@ -1,0 +1,23 @@
+pub enum Field {
+    Value { displacement: i64, bytes: [u8; 4] },
+    Overflow
+}
+
+// R_X86_64_PC32. delta is the symbol address minus the address of the field.
+pub fn encode(delta: i64, addend: i64) -> Field {
+    // For each sign of delta, test the side on which even an i64 sum could overflow.
+    if (delta > 0 && addend > 2147483647 - delta)
+        || (delta < 0 && addend < -2147483648 - delta) {
+        return Field::Overflow {};
+    }
+    displacement: = delta + addend;
+    if displacement < -2147483648 || displacement > 2147483647 { return Field::Overflow {}; }
+    mut word: = displacement;
+    if word < 0 { word = word + 4294967296; }
+    mut bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    for (mut i: = 0; i < 4; i = i + 1) {
+        bytes[i] = u8(word & 255);
+        word = word >> 8;
+    }
+    return Field::Value { displacement: displacement, bytes: bytes };
+}

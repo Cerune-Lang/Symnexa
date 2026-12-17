@@ -1,0 +1,28 @@
+schema = 1
+
+[project]
+name = "symnexa"
+run-permissions = true
+
+[sources]
+roots = ["examples/pc32"]
+
+[targets.pc32]
+kind = "library"
+entry = "examples/pc32/lib/pc32.ceru"
+
+[targets.apply]
+kind = "application"
+entry = "examples/pc32/apply.ceru"
+
+[targets.pair]
+kind = "application"
+entry = "examples/pc32/pair.ceru"
+
+[targets.pair-exec]
+kind = "application"
+entry = "examples/pc32/pair_exec.ceru"
+
+[targets.pc32-test]
+kind = "test"
+entry = "examples/pc32/field_test.ceru"

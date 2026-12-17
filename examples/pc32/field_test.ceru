@@ -1,0 +1,27 @@
+import "lib/pc32.ceru" as pc32;
+
+fn show(delta: i64, addend: i64) -> void {
+    match pc32::encode(delta, addend) {
+        pc32::Field::Value { displacement: d, bytes: bytes } => {
+            print(d);
+            print(bytes);
+        },
+        pc32::Field::Overflow {} => { print("overflow"); },
+    }
+}
+
+fn main() -> void {
+    // Same placement as the two input orders in the ELF tests.
+    show(19 - 2, -4);
+    show(3 - 10, -4);
+    show(2147483651, -4);
+    show(-2147483644, -4);
+    show(2147483652, -4);
+    show(-2147483645, -4);
+
+    // Extreme operands can cancel, or overflow before a naive range check.
+    show(-9223372036854775808, 9223372036854775807);
+    show(9223372036854775807, -9223372036854775808);
+    show(9223372036854775807, 1);
+    show(-9223372036854775808, -1);
+}

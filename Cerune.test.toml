@@ -1,0 +1,8 @@
+schema = 1
+
+[tests.pc32]
+target = "pc32-test"
+routes = ["hir", "mir", "ssa", "vm"]
+[tests.pc32.expect]
+termination = "normal"
+stdout = "13\n[13, 0, 0, 0]\n-11\n[245, 255, 255, 255]\n2147483647\n[255, 255, 255, 127]\n-2147483648\n[0, 0, 0, 128]\noverflow\noverflow\n-1\n[255, 255, 255, 255]\n-1\n[255, 255, 255, 255]\noverflow\noverflow\n"

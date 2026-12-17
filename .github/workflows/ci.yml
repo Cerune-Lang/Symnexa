@@ -69,6 +69,11 @@ jobs:
         run: |
           cargo build --manifest-path Symnexa/Cargo.toml
           cargo build --locked --manifest-path Cerune/Cargo.toml --bin cerune
+      - name: Check the Cerune project and PC32 fields on four routes
+        working-directory: Symnexa
+        run: |
+          ../Cerune/target/debug/cerune project check --manifest Cerune.toml --allow-read .
+          ../Cerune/target/debug/cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
       - name: Compare the entry and relocated text
         run: |
           python3 Symnexa/examples/pc32/compare.py \
