@@ -29,17 +29,24 @@ cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions
 
 ## Reading object bytes
 
-Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85). Pass a borrowed array to [the ELF reader](lib/elf.ceru). Reading each section header now reuses the input. The pair example still binds an object selected by index to a local array before borrowing it.
+Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/81154061dd6e410ee339d23337cb0ec7e26d504f).
 
-[Byte search](https://github.com/Cerune-Lang/Cerune/blob/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85/src/standard/bytes.ceru) uses the same `std:bytes` module as [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef). Check the ELF prefix with `starts_with`. Search from the symbol name offset to the end of its string table with `find`, then copy the name for later comparison. [The test](compare.py) leaves a zero byte on disk immediately after the declared table. All four routes must report `invalid symbol name` and leave no output file.
+[The ELF reader](lib/elf.ceru) uses `read_le(borrow data, 40, 8)` from [`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/81154061dd6e410ee339d23337cb0ec7e26d504f/src/standard/bytes.ceru) to read the section table offset at byte 40. Eight bytes yield `Some`. A short field yields `None`. For each section, `placement` reads its file offset, size and alignment together. The relocation writer uses `encode_u32_le` for the displacement.
+
+Like [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef), the reader uses `find` to locate the terminating NUL. It searches within the string table, checks the borrowed bytes before the NUL for valid UTF-8, and copies only names needed for later comparison.
+
+[The comparison](compare.py) gets a displacement of 13 when both objects use `水鳥`. An extra export named `mainly` leaves the entry at `main`. Composed and decomposed spellings of `é` look alike but have different bytes, so the reference stays unresolved. A NUL just past the end of the string table or invalid UTF-8 in a symbol or section name stops the example before it creates an output file.
 
 ### Which input stopped the program?
 
-[The two-input program](pair.ceru) reads `first.o` and checks its ELF data before opening `second.o`. [The test](compare.py) leaves the second file absent and varies the size of the first file.
+[The two-input program](pair.ceru) reads `first.o` and checks its ELF data before opening `second.o`. [The test](compare.py) leaves the second file absent and varies the contents and size of the first file.
 
 | first.o | Reads | Outcome |
 | --- | ---: | --- |
 | 63 bytes | 1 | The program reports a short ELF header as an invalid object |
+| Last byte of the section table missing | 1 | `invalid section table` |
+| Section table offset of 2⁶⁴ − 1 | 1 | `invalid section table` |
+| Section name table index of 0 | 1 | `invalid section name table` |
 | 65,536 bytes | 2 | The first read succeeds and the second reports `not-found` |
 | 65,537 bytes | 1 | The first read reports `limit-exceeded` |
 
@@ -103,7 +110,7 @@ The entry point is the address of `main` in the table above. For caller-first or
 
 ## Run the comparison
 
-From the Symnexa root on Linux, use Rust, Python 3, Clang, GNU objcopy and nm, and a development build of Cerune with `debug-trace`. The initial Rust reference was [Symnexa commit `70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb).
+From the Symnexa root on Linux, use Rust, Python 3, Clang, GNU objcopy and nm, and a development build of Cerune with `std:bytes` little-endian functions and `debug-trace`. The initial Rust reference was [Symnexa commit `70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb).
 
 ```sh
 cargo build

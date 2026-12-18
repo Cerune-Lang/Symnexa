@@ -1,11 +1,12 @@
 import "std:fs::bytes" as fs;
 import "lib/elf.ceru" as elf;
+import "std:option" as opt;
 
 // Place read-only PROGBITS sections in ELF section-table order up to the symbol's section.
 fn rodata_offset(borrow data: [u8], table: u64, wanted: u64) -> i64 {
     mut size: u64 = 0;
     for (mut i: u64 = 1; i <= wanted; i = i + 1) {
-        s: elf::Section = elf::section(borrow data, table, i);
+        opt::Option::<elf::Section>::Some { value: s } = elf::section(borrow data, table, i) else { return -1; };
         if s.kind == 1 && (s.flags & 7) == 2 {
             if !elf::fits(s.offset, s.size, u64(array_len(data))) { return -1; }
             if s.alignment > 1 && (s.alignment & (s.alignment - 1)) != 0 { return -1; }
@@ -20,17 +21,20 @@ fn rodata_offset(borrow data: [u8], table: u64, wanted: u64) -> i64 {
 
 fn apply(borrow data: [u8], obj: elf::Object) -> void {
     if !obj.has_rela { print("missing RELA section"); return; }
-    record: i64 = i64(obj.rela.offset);
-    place: u64 = elf::le(borrow data, record, 8);
-    info: u64 = elf::le(borrow data, record + 8, 8);
-    index: u64 = info >> 32;
-    if (info & 4294967295u64) != 2 { print("expected R_X86_64_PC32"); return; }
-    if !elf::fits(place, 4, obj.text.size) || index >= obj.sym.size / 24 { print("invalid relocation offset or symbol"); return; }
-    ref_at: i64 = i64(obj.sym.offset + index * 24);
-    value: u64 = elf::le(borrow data, ref_at + 8, 8);
-    definition: u64 = elf::le(borrow data, ref_at + 6, 2);
+    opt::Option::<elf::Relocation>::Some { value: row } = elf::relocation(borrow data, obj.rela.offset) else {
+        print("invalid PC32 relocation"); return;
+    };
+    if row.kind != 2 { print("expected R_X86_64_PC32"); return; }
+    if !elf::fits(row.place, 4, obj.text.size) { print("invalid relocation offset or symbol"); return; }
+    opt::Option::<elf::Symbol>::Some { value: referenced } = elf::symbol(borrow data, obj.sym, row.symbol) else {
+        print("invalid relocation offset or symbol"); return;
+    };
+    value: u64 = referenced.value;
+    definition: u64 = referenced.section;
     if definition == 0 || definition >= obj.count { print("expected a defined symbol"); return; }
-    owner: elf::Section = elf::section(borrow data, obj.table, definition);
+    opt::Option::<elf::Section>::Some { value: owner } = elf::section(borrow data, obj.table, definition) else {
+        print("expected a defined symbol"); return;
+    };
     if value > owner.size { print("symbol outside section"); return; }
 
     // Subtract offsets from the text base so S - P fits in a signed integer.
@@ -43,25 +47,23 @@ fn apply(borrow data: [u8], obj: elf::Object) -> void {
 
     mut main_offset: i64 = -1;
     for (mut i: u64 = 1; i < obj.sym.size / 24; i = i + 1) {
-        at: i64 = i64(obj.sym.offset + i * 24);
-        name: u64 = elf::le(borrow data, at, 4);
-        if elf::le(borrow data, at + 6, 2) == obj.text_index && elf::fits(name, 5, obj.names.size) {
-            pos: i64 = i64(obj.names.offset + name);
-            if data[pos] == 109 && data[pos + 1] == 97 && data[pos + 2] == 105
-                && data[pos + 3] == 110 && data[pos + 4] == 0 {
-                offset: u64 = elf::le(borrow data, at + 8, 8);
-                if main_offset >= 0 || offset >= obj.text.size { print("invalid main symbol"); return; }
-                main_offset = i64(offset);
-            }
+        opt::Option::<elf::Symbol>::Some { value: sym } = elf::symbol(borrow data, obj.sym, i) else {
+            print("invalid symbol table"); return;
+        };
+        if sym.section != obj.text_index { continue; }
+        opt::Option::<elf::Name>::Some { value: span } = elf::name_range(borrow data, obj.names, sym.name) else {
+            print("invalid symbol name"); return;
+        };
+        if elf::is_main(borrow data[span.start..span.end]) {
+            if main_offset >= 0 || sym.value >= obj.text.size { print("invalid main symbol"); return; }
+            main_offset = i64(sym.value);
         }
     }
     if main_offset < 0 { print("missing main in text"); return; }
 
-    delta: i64 = i64(symbol_offset) - i64(place);
-    addend: i64 = elf::signed64(elf::le(borrow data, record + 16, 8));
-    mut bytes: [u8] = array_repeat::<u8>(u8(0), i64(obj.text.size));
-    for (mut i: i64 = 0; i < array_len(bytes); i = i + 1) { bytes[i] = data[i64(obj.text.offset) + i]; }
-    elf::save_pc32(bytes, place, delta, addend, u64(main_offset), false);
+    delta: i64 = i64(symbol_offset) - i64(row.place);
+    bytes: [u8] = array_copy_range(data, i64(obj.text.offset), i64(obj.text.offset + obj.text.size));
+    elf::save_pc32(bytes, row.place, delta, row.addend, u64(main_offset), false);
 }
 
 fn main() -> void {

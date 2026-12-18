@@ -1,3 +1,4 @@
+import "std:bytes" as bytes;
 import "std:fs::bytes" as fs;
 
 // Offsets follow Elf64_Ehdr and Elf64_Phdr. Unused fields stay zero.
@@ -21,10 +22,9 @@ pub fn save(text: [u8], entry: u64, text_base: u64) -> void {
     ];
     for (mut i: i64 = 0; i < 16; i = i + 1) {
         f: Field = fields[i];
-        mut bits: u64 = f.value;
+        encoded: = bytes::encode_u64_le(f.value);
         for (mut j: i64 = 0; j < f.width; j = j + 1) {
-            image[f.at + j] = u8(bits & 255);
-            bits = bits >> 8;
+            image[f.at + j] = encoded[j];
         }
     }
     for (mut i: i64 = 0; i < size; i = i + 1) { image[4096 + i] = text[i]; }
