@@ -26,3 +26,7 @@ entry = "examples/pc32/pair_exec.ceru"
 [targets.pc32-test]
 kind = "test"
 entry = "examples/pc32/field_test.ceru"
+
+[targets.section-test]
+kind = "test"
+entry = "examples/pc32/section_test.ceru"

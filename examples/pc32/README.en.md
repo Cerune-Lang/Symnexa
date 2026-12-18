@@ -29,9 +29,11 @@ cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions
 
 ## Reading object bytes
 
-Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/81154061dd6e410ee339d23337cb0ec7e26d504f).
+Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568).
 
-[The ELF reader](lib/elf.ceru) uses `read_le(borrow data, 40, 8)` from [`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/81154061dd6e410ee339d23337cb0ec7e26d504f/src/standard/bytes.ceru) to read the section table offset at byte 40. Eight bytes yield `Some`. A short field yields `None`. For each section, `placement` reads its file offset, size and alignment together. The relocation writer uses `encode_u32_le` for the displacement.
+[The ELF reader](lib/elf.ceru) uses `read_le(borrow data, 40, 8)` from [`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/d1878e0710b6f2d6ca9b507ff7f7d16224e78568/src/standard/bytes.ceru) to read the section table offset at byte 40. Eight bytes yield `Some`. A short field yields `None`. `section` first checks that the selected row has all 64 bytes. It then reads the eight fields it needs in file order. Each `?` extracts the value from `Some` or returns `None` immediately. The relocation writer uses `encode_u32_le` for the displacement.
+
+The [section table test](section_test.ceru) places two 64-byte rows after one leading byte. It checks all eight values in the second row, including their high bytes, then drops the last byte and expects `None`. Cerune counts eight bytes per `[u8]` element, so the [array allocation limit](../../Cerune.test.toml) is 129 × 8 = 1,032 bytes.
 
 Like [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef), the reader uses `find` to locate the terminating NUL. It searches within the string table, checks the borrowed bytes before the NUL for valid UTF-8, and copies only names needed for later comparison.
 

@@ -13,31 +13,21 @@ pub type Section {
     kind: u64, flags: u64, offset: u64, size: u64, link: u64, info: u64, alignment: u64, stride: u64
 }
 
-// sh_offset, sh_size and sh_addralign describe placement in the file and in memory.
-type Placement { offset: u64, size: u64, alignment: u64 }
-
-fn placement(borrow data: [u8], at: i64) -> opt::Option<Placement> {
-    offset: u64 = scan::read_le(borrow data, at + 24, 8)?;
-    size: u64 = scan::read_le(borrow data, at + 32, 8)?;
-    alignment: u64 = scan::read_le(borrow data, at + 48, 8)?;
-    return opt::Option::<Placement>::Some { value: Placement {
-        offset: offset, size: size, alignment: alignment
-    } };
-}
-
 pub fn section(borrow data: [u8], table: u64, index: u64) -> opt::Option<Section> {
     end: u64 = u64(array_len(data));
     if table > end || index >= (end - table) / 64 { return opt::Option::<Section>::None {}; }
     at: i64 = i64(table + index * 64);
     kind: u64 = scan::read_le(borrow data, at + 4, 4)?;
     flags: u64 = scan::read_le(borrow data, at + 8, 8)?;
-    pos: Placement = placement(borrow data, at)?;
+    offset: u64 = scan::read_le(borrow data, at + 24, 8)?;
+    size: u64 = scan::read_le(borrow data, at + 32, 8)?;
     link: u64 = scan::read_le(borrow data, at + 40, 4)?;
     info: u64 = scan::read_le(borrow data, at + 44, 4)?;
+    alignment: u64 = scan::read_le(borrow data, at + 48, 8)?;
     stride: u64 = scan::read_le(borrow data, at + 56, 8)?;
     return opt::Option::<Section>::Some { value: Section {
-        kind: kind, flags: flags, offset: pos.offset, size: pos.size, link: link, info: info,
-        alignment: pos.alignment, stride: stride
+        kind: kind, flags: flags, offset: offset, size: size, link: link, info: info,
+        alignment: alignment, stride: stride
     } };
 }
 

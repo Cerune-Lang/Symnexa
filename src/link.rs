@@ -80,7 +80,6 @@ struct Placement {
     rodata: Buf,
     data: Buf,
     bss: Buf,
-    request_offset: u64,
     // Section locations in their output groups.
     input_locations: Vec<Vec<Option<Location>>>,
 }
@@ -116,15 +115,6 @@ impl Layout {
             Group::Bss => self.bss_va,
         };
         base.checked_add(offset).ok_or_else(|| "symbol address overflow".into())
-    }
-    fn file_offset(&self, group: Group, offset: u64) -> Result<u64, String> {
-        let base = match group {
-            Group::Text => self.text_off,
-            Group::Rodata => self.rodata_off,
-            Group::Data => self.data_off,
-            Group::Bss => self.bss_off,
-        };
-        base.checked_add(offset).ok_or_else(|| "file offset overflow".into())
     }
 }
 
@@ -264,7 +254,7 @@ pub fn link_liseos(objects: &[ElfObject]) -> Result<Vec<u8>, String> {
     if objects.is_empty() { return Err("no input objects".into()); }
     let mut p = Placement {
         text: Buf::new(), rodata: Buf::new(), data: Buf::new(), bss: Buf::new(),
-        request_offset: 0, input_locations: Vec::new(),
+        input_locations: Vec::new(),
     };
     // Merge input sections of each group in input order, retaining their alignments.
     for obj in objects {

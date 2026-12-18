@@ -1,0 +1,37 @@
+import "lib/elf.ceru" as elf;
+import "std:option" as opt;
+
+fn main() -> void {
+    // One prefix byte, a blank first section and one full 64-byte section.
+    mut data: [u8] = array_repeat::<u8>(0u8, 129);
+    at: i64 = 65;
+    data[at + 4] = 1u8;
+    data[at + 7] = 128u8;
+    data[at + 8] = 2u8;
+    data[at + 15] = 128u8;
+    data[at + 24] = 3u8;
+    data[at + 31] = 1u8;
+    data[at + 32] = 4u8;
+    data[at + 39] = 1u8;
+    data[at + 40] = 5u8;
+    data[at + 43] = 1u8;
+    data[at + 44] = 6u8;
+    data[at + 47] = 1u8;
+    data[at + 48] = 8u8;
+    data[at + 55] = 1u8;
+    data[at + 56] = 9u8;
+    data[at + 63] = 1u8;
+
+    match elf::section(borrow data, 1, 1) {
+        opt::Option::<elf::Section>::None {} => { print("missing"); },
+        opt::Option::<elf::Section>::Some { value: row } => {
+            print([row.kind, row.flags, row.offset, row.size]);
+            print([row.link, row.info, row.alignment, row.stride]);
+        },
+    }
+
+    // A short record, an oversized table offset and an oversized row index.
+    print(elf::section(borrow data[0..128], 1, 1));
+    print(elf::section(borrow data, 18446744073709551615u64, 0));
+    print(elf::section(borrow data, 1, 18446744073709551615u64));
+}

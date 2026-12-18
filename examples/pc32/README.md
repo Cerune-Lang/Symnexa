@@ -29,9 +29,11 @@ cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions
 
 ## オブジェクトのバイト列を読む
 
-[CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/81154061dd6e410ee339d23337cb0ec7e26d504f) を用意してください。
+[CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568) を用意してください。
 
-[ELF の読取り](lib/elf.ceru)では、[`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/81154061dd6e410ee339d23337cb0ec7e26d504f/src/standard/bytes.ceru) の `read_le(borrow data, 40, 8)` でオフセット40から8バイトを読み、セクション表の位置を求めます。8バイトそろえば `Some`、足りなければ `None` が返ります。各行から配置に使う位置・長さ・整列を `placement` でまとめて読みます。変位の書込みには `encode_u32_le` を使います。
+[ELF の読取り](lib/elf.ceru)では、[`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/d1878e0710b6f2d6ca9b507ff7f7d16224e78568/src/standard/bytes.ceru) の `read_le(borrow data, 40, 8)` でオフセット40から8バイトを読み、セクション表の位置を求めます。8バイトそろえば `Some`、足りなければ `None` が返ります。`section` は指定した行に64バイトそろっていることを確かめ、必要な8項目をファイルに並ぶ順に読みます。各読取りの `?` は、`Some` から値を取り出し、`None` ならその場で呼出し元へ返します。変位の書込みには `encode_u32_le` を使います。
+
+[セクション表の試験](section_test.ceru)は、先頭の1バイトに続けて64バイトの行を2本置きます。2行目の8項目を上位バイトまで照合し、末尾を1バイト削ると `None` が返ることを確かめます。`[u8]` の1要素を8バイトと数えるため、[配列の割当て上限](../../Cerune.test.toml)は129 × 8 = 1,032バイトです。
 
 名前は [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef) と同じ `find` で終端の NUL を探します。文字列表の末尾までに NUL があれば、その手前までを借りて UTF-8 を検査します。後で照合する名前だけをコピーします。
 
