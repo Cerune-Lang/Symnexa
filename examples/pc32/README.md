@@ -29,17 +29,24 @@ cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions
 
 ## オブジェクトのバイト列を読む
 
-[CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85) を用意してください。[ELF の読取り](lib/elf.ceru)では同じ入力を参照して各セクションの位置を読みます。2入力の例では、添字で選んだオブジェクトをいったんローカル配列に取り出してから借ります。
+[CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/81154061dd6e410ee339d23337cb0ec7e26d504f) を用意してください。
 
-[バイト列検索](https://github.com/Cerune-Lang/Cerune/blob/451cbdb58d7ab62ce59e62ce1ec2f619f7beaa85/src/standard/bytes.ceru)には [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef) と同じ `std:bytes` を使います。`starts_with` で ELF の先頭を確認し、`find` でシンボル名の開始位置から文字列表の末尾まで NUL を探します。後で照合する名前はコピーして残します。[試験](compare.py)では文字列表の直後に NUL がある入力を作ります。4経路とも `invalid symbol name` と表示し、出力ファイルが残っていなければ合格です。
+[ELF の読取り](lib/elf.ceru)では、[`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/81154061dd6e410ee339d23337cb0ec7e26d504f/src/standard/bytes.ceru) の `read_le(borrow data, 40, 8)` でオフセット40から8バイトを読み、セクション表の位置を求めます。8バイトそろえば `Some`、足りなければ `None` が返ります。各行から配置に使う位置・長さ・整列を `placement` でまとめて読みます。変位の書込みには `encode_u32_le` を使います。
+
+名前は [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef) と同じ `find` で終端の NUL を探します。文字列表の末尾までに NUL があれば、その手前までを借りて UTF-8 を検査します。後で照合する名前だけをコピーします。
+
+[比較試験](compare.py)では、参照側と定義側がともに `水鳥` なら変位は13です。定義側で公開した `mainly` は入口の `main` と区別します。見た目が同じ `é` でも、1文字で書いた名前と `e` にアクセントを加えた名前は元のバイト列が異なるため、一致しません。文字列表の直後にしか NUL がない名前や、不正な UTF-8 を含むシンボル名・セクション名は、出力ファイルを作る前に診断します。
 
 ### どちらの入力で止まったかを調べる
 
-[2 入力の例](pair.ceru) では `first.o` を読み、ELF を検査してから `second.o` を開きます。[比較試験](compare.py) では 2 個目のファイルを置かず、最初のファイルのサイズを変えます。
+[2 入力の例](pair.ceru) では `first.o` を読み、ELF を検査してから `second.o` を開きます。[比較試験](compare.py) では 2 個目のファイルを置かず、最初のファイルの内容とサイズを変えます。
 
 | first.o | 読取り回数 | 結果 |
 | --- | ---: | --- |
 | 63 バイト | 1 | ヘッダーが短いため、アプリが形式の誤りを表示 |
+| セクション表の末尾が1バイト不足 | 1 | `invalid section table` |
+| セクション表の位置が 2⁶⁴ − 1 | 1 | `invalid section table` |
+| セクション名の表の番号が 0 | 1 | `invalid section name table` |
 | 65,536 バイト | 2 | 1 個目を受け取り、2 個目で `not-found` |
 | 65,537 バイト | 1 | 1 個目が読取り上限を超え、`limit-exceeded` |
 
@@ -103,7 +110,7 @@ readelf -h -l pair-input/pair.elf
 
 ## 実行する
 
-LinuxでRust、Python 3、Clang、GNU objcopy・nm、`debug-trace` を使える開発版Ceruneを用意し、Symnexaのルートで実行します。Rust版の比較を始めた時点のコミットは [`70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb) です。
+LinuxでRust、Python 3、Clang、GNU objcopy・nm、`std:bytes` のリトルエンディアン変換と `debug-trace` を使える開発版Ceruneを用意し、Symnexaのルートで実行します。Rust版の比較を始めた時点のコミットは [`70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb) です。
 
 ```sh
 cargo build

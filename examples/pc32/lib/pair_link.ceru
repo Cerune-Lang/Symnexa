@@ -1,13 +1,8 @@
-import "std:bytes" as scan;
 import "std:option" as opt;
 import "std:fs::bytes" as fs;
 import "elf.ceru" as elf;
 
 type Definition { name: [u8], offset: u64 }
-
-fn is_main(borrow name: [u8]) -> bool {
-    return array_len(name) == 4 && name[0] == 109 && name[1] == 97 && name[2] == 105 && name[3] == 110;
-}
 
 fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
     if objects[0].has_rela == objects[1].has_rela { print("expected one relocation across two objects"); return; }
@@ -19,7 +14,9 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
         if executable {
             bytes: [u8] = data[i];
             for (mut j: u64 = 1; j < objects[i].count; j = j + 1) {
-                s: elf::Section = elf::section(borrow bytes, objects[i].table, j);
+                opt::Option::<elf::Section>::Some { value: s } = elf::section(borrow bytes, objects[i].table, j) else {
+                    print("invalid section table"); return;
+                };
                 if j != objects[i].text_index && (s.flags & 2) != 0 && s.size != 0 {
                     print("expected only text in the load image"); return;
                 }
@@ -35,12 +32,11 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
     }
 
     obj: elf::Object = objects[caller];
-    record: i64 = i64(obj.rela.offset);
     caller_bytes: [u8] = data[caller];
-    field: u64 = elf::le(borrow caller_bytes, record, 8);
-    info: u64 = elf::le(borrow caller_bytes, record + 8, 8);
-    symbol: u64 = info >> 32;
-    if (info & 4294967295u64) != 2 || !elf::fits(field, 4, obj.text.size) || symbol == 0 || symbol >= obj.sym.size / 24 {
+    opt::Option::<elf::Relocation>::Some { value: row } = elf::relocation(borrow caller_bytes, obj.rela.offset) else {
+        print("invalid PC32 relocation"); return;
+    };
+    if row.kind != 2 || !elf::fits(row.place, 4, obj.text.size) || row.symbol == 0 || row.symbol >= obj.sym.size / 24 {
         print("invalid PC32 relocation"); return;
     }
 
@@ -54,36 +50,29 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
         current: elf::Object = objects[i];
         bytes: [u8] = data[i];
         for (mut j: u64 = 1; j < current.sym.size / 24; j = j + 1) {
-            at: i64 = i64(current.sym.offset + 24 * j);
-            section: u64 = elf::le(borrow bytes, at + 6, 2);
-            binding: u8 = bytes[at + 4] >> 4;
-            referenced: bool = i == caller && j == symbol;
-            if section == 0 && !referenced { continue; }
-            start: u64 = elf::le(borrow bytes, at, 4);
-            if start >= current.names.size { print("invalid symbol name"); return; }
-            begin: i64 = i64(current.names.offset + start);
-            limit: i64 = i64(current.names.offset + current.names.size);
-            nul: [u8; 1] = [0u8];
-            mut size: i64 = 0;
-            match scan::find(borrow bytes[begin .. limit], borrow nul) {
-                opt::Option::<i64>::None {} => { print("invalid symbol name"); return; },
-                opt::Option::<i64>::Some { value: offset } => { size = offset; },
-            }
-            name: [u8] = array_copy_range(bytes, begin, begin + size);
+            opt::Option::<elf::Symbol>::Some { value: sym } = elf::symbol(borrow bytes, current.sym, j) else {
+                print("invalid symbol table"); return;
+            };
+            referenced: bool = i == caller && j == row.symbol;
+            if sym.section == 0 && !referenced { continue; }
+            opt::Option::<elf::Name>::Some { value: span } = elf::name_range(borrow bytes, current.names, sym.name) else {
+                print("invalid symbol name"); return;
+            };
             if referenced {
-                if section != 0 || array_len(name) == 0 { print("expected a named undefined reference"); return; }
-                wanted = name;
+                if sym.section != 0 || span.start == span.end { print("expected a named undefined reference"); return; }
+                wanted = array_copy_range(bytes, span.start, span.end);
                 continue;
             }
-            public_symbol: bool = binding == 1 || binding == 2;
-            main_symbol: bool = is_main(borrow name);
-            if array_len(name) == 0 || (!public_symbol && !main_symbol) { continue; }
-            value: u64 = elf::le(borrow bytes, at + 8, 8);
-            if section != current.text_index || value > current.text.size {
+            public_symbol: bool = sym.binding == 1 || sym.binding == 2;
+            main_symbol: bool = elf::is_main(borrow bytes[span.start .. span.end]);
+            if span.start == span.end || (!public_symbol && !main_symbol) { continue; }
+            value: u64 = sym.value;
+            if sym.section != current.text_index || value > current.text.size {
                 print("expected a definition in text"); return;
             }
             offset: u64 = starts[i] + value;
             if public_symbol {
+                name: [u8] = array_copy_range(bytes, span.start, span.end);
                 for (mut k: i64 = 0; k < used; k = k + 1) {
                     if exports[k].name == name { print("duplicate global symbol"); print(name); return; }
                 }
@@ -109,9 +98,8 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
             merged[i64(starts[i]) + k] = data[i][i64(objects[i].text.offset) + k];
         }
     }
-    place: u64 = starts[caller] + field;
-    addend: i64 = elf::signed64(elf::le(borrow caller_bytes, record + 16, 8));
-    elf::save_pc32(merged, place, address - i64(place), addend, u64(entry), executable);
+    place: u64 = starts[caller] + row.place;
+    elf::save_pc32(merged, place, address - i64(place), row.addend, u64(entry), executable);
 }
 
 fn run_pair(executable: bool) -> void {

@@ -1,15 +1,9 @@
 import "pc32.ceru" as pc32;
 import "std:bytes" as scan;
+import "std:option" as opt;
+import "std:string" as strings_utf8;
 import "std:fs::bytes" as fs;
 import "image.ceru" as image;
-
-pub fn le(borrow data: [u8], at: i64, width: i64) -> u64 {
-    mut n: u64 = 0;
-    for (mut i: i64 = width; i > 0; i = i - 1) {
-        n = (n << 8) | u64(data[at + i - 1]);
-    }
-    return n;
-}
 
 pub fn fits(offset: u64, size: u64, end: u64) -> bool {
     return offset <= end && size <= end - offset;
@@ -18,14 +12,60 @@ pub fn fits(offset: u64, size: u64, end: u64) -> bool {
 pub type Section {
     kind: u64, flags: u64, offset: u64, size: u64, link: u64, info: u64, alignment: u64, stride: u64
 }
-pub fn section(borrow data: [u8], table: u64, index: u64) -> Section {
+
+// sh_offset, sh_size and sh_addralign describe placement in the file and in memory.
+type Placement { offset: u64, size: u64, alignment: u64 }
+
+fn placement(borrow data: [u8], at: i64) -> opt::Option<Placement> {
+    offset: u64 = scan::read_le(borrow data, at + 24, 8)?;
+    size: u64 = scan::read_le(borrow data, at + 32, 8)?;
+    alignment: u64 = scan::read_le(borrow data, at + 48, 8)?;
+    return opt::Option::<Placement>::Some { value: Placement {
+        offset: offset, size: size, alignment: alignment
+    } };
+}
+
+pub fn section(borrow data: [u8], table: u64, index: u64) -> opt::Option<Section> {
+    end: u64 = u64(array_len(data));
+    if table > end || index >= (end - table) / 64 { return opt::Option::<Section>::None {}; }
     at: i64 = i64(table + index * 64);
-    return Section {
-        kind: le(borrow data, at + 4, 4), flags: le(borrow data, at + 8, 8),
-        offset: le(borrow data, at + 24, 8), size: le(borrow data, at + 32, 8),
-        link: le(borrow data, at + 40, 4), info: le(borrow data, at + 44, 4), alignment: le(borrow data, at + 48, 8),
-        stride: le(borrow data, at + 56, 8)
-    };
+    kind: u64 = scan::read_le(borrow data, at + 4, 4)?;
+    flags: u64 = scan::read_le(borrow data, at + 8, 8)?;
+    pos: Placement = placement(borrow data, at)?;
+    link: u64 = scan::read_le(borrow data, at + 40, 4)?;
+    info: u64 = scan::read_le(borrow data, at + 44, 4)?;
+    stride: u64 = scan::read_le(borrow data, at + 56, 8)?;
+    return opt::Option::<Section>::Some { value: Section {
+        kind: kind, flags: flags, offset: pos.offset, size: pos.size, link: link, info: info,
+        alignment: pos.alignment, stride: stride
+    } };
+}
+
+pub type Relocation { place: u64, kind: u64, symbol: u64, addend: i64 }
+
+pub fn relocation(borrow data: [u8], at: u64) -> opt::Option<Relocation> {
+    if !fits(at, 24, u64(array_len(data))) { return opt::Option::<Relocation>::None {}; }
+    place: u64 = scan::read_le(borrow data, i64(at), 8)?;
+    info: u64 = scan::read_le(borrow data, i64(at) + 8, 8)?;
+    bits: u64 = scan::read_le(borrow data, i64(at) + 16, 8)?;
+    return opt::Option::<Relocation>::Some { value: Relocation {
+        place: place, kind: info & 4294967295u64, symbol: info >> 32, addend: signed64(bits)
+    } };
+}
+
+pub type Symbol { name: u64, binding: u8, section: u64, value: u64 }
+
+pub fn symbol(borrow data: [u8], sym: Section, index: u64) -> opt::Option<Symbol> {
+    if !fits(sym.offset, sym.size, u64(array_len(data))) || index >= sym.size / 24 {
+        return opt::Option::<Symbol>::None {};
+    }
+    at: i64 = i64(sym.offset + index * 24);
+    name: u64 = scan::read_le(borrow data, at, 4)?;
+    section_index: u64 = scan::read_le(borrow data, at + 6, 2)?;
+    value: u64 = scan::read_le(borrow data, at + 8, 8)?;
+    return opt::Option::<Symbol>::Some { value: Symbol {
+        name: name, binding: data[at + 4] >> 4, section: section_index, value: value
+    } };
 }
 
 // Callers supply a power of two, or zero for a section with no alignment requirement.
@@ -45,24 +85,86 @@ pub type Object {
 }
 pub enum Inspection { Valid { object: Object }, Invalid { reason: string } }
 
+pub type Name { start: i64, end: i64 }
+
+pub fn is_main(borrow name: [u8]) -> bool {
+    main_bytes: [u8; 4] = [109, 97, 105, 110];
+    return array_len(name) == 4 && scan::starts_with(borrow name, borrow main_bytes);
+}
+
+pub fn name_range(borrow data: [u8], strings: Section, offset: u64) -> opt::Option<Name> {
+    if !fits(strings.offset, strings.size, u64(array_len(data))) || offset >= strings.size {
+        return opt::Option::<Name>::None {};
+    }
+    start: i64 = i64(strings.offset + offset);
+    limit: i64 = i64(strings.offset + strings.size);
+    nul: [u8; 1] = [0u8];
+    size: i64 = scan::find(borrow data[start..limit], borrow nul)?;
+    return opt::Option::<Name>::Some { value: Name { start: start, end: start + size } };
+}
+
+// Both Elf64_Sym and Elf64_Shdr start with a 32-bit offset into a string table.
+// Like the Rust linker, check the referenced names, including local symbols.
+fn check_names(borrow data: [u8], table: u64, count: u64, stride: u64, strings: Section, invalid: string) -> string {
+    for (mut i: u64 = 0; i < count; i = i + 1) {
+        opt::Option::<u64>::Some { value: offset } = scan::read_le(borrow data, i64(table + i * stride), 4) else {
+            return invalid;
+        };
+        opt::Option::<Name>::Some { value: name } = name_range(borrow data, strings, offset) else {
+            return invalid;
+        };
+        if strings_utf8::validate_utf8_slice(borrow data[name.start..name.end]) >= 0 {
+            return "invalid UTF-8 in ELF string table";
+        }
+    }
+    return "";
+}
+
+fn check_section_names(borrow data: [u8], table: u64, count: u64) -> string {
+    opt::Option::<u64>::Some { value: index } = scan::read_le(borrow data, 62, 2) else {
+        return "invalid section name table";
+    };
+    if index == 0 || index >= count { return "invalid section name table"; }
+    opt::Option::<Section>::Some { value: names } = section(borrow data, table, index) else {
+        return "invalid section name table";
+    };
+    if names.kind != 3 || !fits(names.offset, names.size, u64(array_len(data))) {
+        return "invalid section name table";
+    }
+    return check_names(borrow data, table, count, 64, names, "invalid section name");
+}
+
 pub fn inspect(borrow data: [u8]) -> Inspection {
     end: u64 = u64(array_len(data));
     magic: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
     if end < 64 || !scan::starts_with(borrow data, borrow magic)
-        || data[4] != 2 || data[5] != 1 || le(borrow data, 16, 2) != 1 || le(borrow data, 18, 2) != 62 {
+        || data[4] != 2 || data[5] != 1 || scan::read_le(borrow data, 16, 2) != opt::Option::<u64>::Some { value: 1 }
+        || scan::read_le(borrow data, 18, 2) != opt::Option::<u64>::Some { value: 62 } {
         return Inspection::Invalid { reason: "expected x86-64 little-endian ET_REL" };
     }
-    table: u64 = le(borrow data, 40, 8);
-    count: u64 = le(borrow data, 60, 2);
-    if table < 64 || count == 0 || le(borrow data, 58, 2) != 64 || !fits(table, count * 64, end) {
+    opt::Option::<u64>::Some { value: table } = scan::read_le(borrow data, 40, 8) else {
+        return Inspection::Invalid { reason: "invalid section table" };
+    };
+    opt::Option::<u64>::Some { value: count } = scan::read_le(borrow data, 60, 2) else {
+        return Inspection::Invalid { reason: "invalid section table" };
+    };
+    if table < 64 || count == 0 || !fits(table, count * 64, end)
+        || scan::read_le(borrow data, 58, 2) != opt::Option::<u64>::Some { value: 64 } {
         return Inspection::Invalid { reason: "invalid section table" };
     }
+    return inspect_sections(borrow data, table, count);
+}
+
+fn inspect_sections(borrow data: [u8], table: u64, count: u64) -> Inspection {
+    end: u64 = u64(array_len(data));
     mut text_index: u64 = 0;
     mut sym_index: u64 = 0;
     mut sym_count: u64 = 0;
     mut rela_index: u64 = 0;
     for (mut i: u64 = 1; i < count; i = i + 1) {
-        s: Section = section(borrow data, table, i);
+        opt::Option::<Section>::Some { value: s } = section(borrow data, table, i) else {
+            return Inspection::Invalid { reason: "invalid section table" };
+        };
         if (s.flags & 6) == 6 {
             if s.kind != 1 || (s.flags & 1) != 0 || text_index != 0 {
                 return Inspection::Invalid { reason: "expected one executable PROGBITS section" };
@@ -79,19 +181,32 @@ pub fn inspect(borrow data: [u8]) -> Inspection {
         if s.kind == 4 { rela_index = i; }
     }
     if text_index == 0 || sym_index == 0 { return Inspection::Invalid { reason: "missing text or symbol table" }; }
-    text: Section = section(borrow data, table, text_index);
-    rela: Section = section(borrow data, table, rela_index);
+    opt::Option::<Section>::Some { value: text } = section(borrow data, table, text_index) else {
+        return Inspection::Invalid { reason: "invalid section table" };
+    };
+    opt::Option::<Section>::Some { value: rela } = section(borrow data, table, rela_index) else {
+        return Inspection::Invalid { reason: "invalid section table" };
+    };
     if rela_index != 0 { sym_index = rela.link; }
     else if sym_count != 1 { return Inspection::Invalid { reason: "expected one symbol table" }; }
     if !fits(text.offset, text.size, end) || (rela_index != 0 && (rela.info != text_index || rela.link >= count
         || rela.stride != 24 || rela.size != 24 || !fits(rela.offset, rela.size, end))) {
         return Inspection::Invalid { reason: "expected one relocation into text" };
     }
-    sym: Section = section(borrow data, table, sym_index);
+    opt::Option::<Section>::Some { value: sym } = section(borrow data, table, sym_index) else {
+        return Inspection::Invalid { reason: "invalid section table" };
+    };
     if sym.kind != 2 || sym.stride != 24 || sym.size % 24 != 0 || sym.link >= count
         || !fits(sym.offset, sym.size, end) { return Inspection::Invalid { reason: "invalid symbol table" }; }
-    names: Section = section(borrow data, table, sym.link);
+    opt::Option::<Section>::Some { value: names } = section(borrow data, table, sym.link) else {
+        return Inspection::Invalid { reason: "invalid section table" };
+    };
     if names.kind != 3 || !fits(names.offset, names.size, end) { return Inspection::Invalid { reason: "invalid string table" }; }
+
+    symbol_error: = check_names(borrow data, sym.offset, sym.size / 24, 24, names, "invalid symbol name");
+    if symbol_error != "" { return Inspection::Invalid { reason: symbol_error }; }
+    section_error: = check_section_names(borrow data, table, count);
+    if section_error != "" { return Inspection::Invalid { reason: section_error }; }
 
     return Inspection::Valid { object: Object { table: table, count: count, text_index: text_index,
         text: text, has_rela: rela_index != 0, rela: rela, sym: sym, names: names } };

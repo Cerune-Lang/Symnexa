@@ -33,7 +33,7 @@ def rx_segment(image):
 def compare(args, root, case, objects, program, symbol, main_offset, field, displacement, errors=None, image_error=None):
     elf = root / "rust.elf"
     rust = subprocess.run([args.symnexa, "link", "--liseos", "-o", elf, *objects],
-                          capture_output=True, text=True)
+                          capture_output=True, encoding="utf-8")
     if errors:
         if rust.returncode == 0 or errors[0] not in rust.stderr or elf.exists():
             raise RuntimeError(f"{case}: expected {errors[0]!r}, got {rust}")
@@ -44,9 +44,9 @@ def compare(args, root, case, objects, program, symbol, main_offset, field, disp
             raise RuntimeError(f"{case}: unexpected Rust entry {entry:#x}")
         # All successful fixtures use an addend of -4. Recover S from P and the displacement
         # and compare it with the symbol address recorded by the Rust linker.
-        symbols = subprocess.check_output([args.nm, "-P", elf], text=True)
+        symbols = subprocess.check_output([args.nm, "-P", elf])
         addresses = [int(row[2], 16) for line in symbols.splitlines()
-                   if (row := line.split()) and row[0] == symbol]
+                   if (row := line.split()) and row[0] == symbol.encode("utf-8")]
         if addresses != [TEXT_BASE + field + displacement + 4]:
             raise RuntimeError(f"{case}: unexpected Rust symbol address {addresses}")
         reference = root / "rust.text"
@@ -84,11 +84,44 @@ def compare(args, root, case, objects, program, symbol, main_offset, field, disp
                 if struct.unpack_from("<H", raw, 56)[0] != 1 or len(raw) != 4096 + len(text):
                     raise RuntimeError(f"{case}/{command}: expected a single code segment")
     if errors:
-        print(f"{case}: Rust and all four Cerune routes rejected the relocation")
+        print(f"{case}: Rust and all four Cerune routes rejected the input")
     else:
         patch = text[field:field + 4].hex(" ")
         print(f"{case}: entry={entry:#x} {symbol}={addresses[0]:#x} displacement={displacement} "
               f"text_size={len(text)} patch={patch}")
+
+
+def check_names(args):
+    """Change only the name bytes, keeping every ELF offset intact."""
+    bad = "invalid UTF-8 in ELF string table"
+    japanese = "水鳥".encode()
+    composed, decomposed = "éabc".encode(), "e\u0301abc".encode()
+    missing = ("unresolved symbol éabc", f"unresolved symbol\n{list(composed)}")
+    for label, name, replacements, errors in [
+        ("utf8-reference", b"answer", [japanese, japanese], None),
+        ("no-normalization", b"answer", [composed, decomposed], missing),
+        ("invalid-reference", b"answer", [b"answe\xff"] * 2, (bad, bad)),
+        ("invalid-local", b"field", [b"fiel\xff"], (bad, bad)),
+        ("invalid-section", b".symtab", [b".symta\xff"], (bad, bad)),
+    ]:
+        with tempfile.TemporaryDirectory(prefix=f"symnexa-{label}-") as tmp:
+            root = Path(tmp)
+            objects = [root / "first.o", root / "second.o"]
+            assemble(args, "caller.S", [], objects[0])
+            assemble(args, "provider.S", [], objects[1])
+            # An unrelated export starting with "main" must not become a second entry.
+            if label == "utf8-reference":
+                provider = objects[1].read_bytes()
+                if provider.count(b"shared\0") != 1:
+                    raise RuntimeError("expected the shared export")
+                objects[1].write_bytes(provider.replace(b"shared\0", b"mainly\0"))
+            for obj, replacement in zip(objects, replacements):
+                data = obj.read_bytes()
+                if len(replacement) > len(name) or data.count(name + b"\0") != 1:
+                    raise RuntimeError(f"{label}: unexpected string table in {obj.name}")
+                obj.write_bytes(data.replace(name + b"\0", replacement.ljust(len(name) + 1, b"\0")))
+            symbol = replacements[0].decode() if not errors else None
+            compare(args, root, label, objects, "pair.ceru", symbol, 1, 2, 13, errors)
 
 
 def check_string_table(args):
@@ -124,12 +157,21 @@ def check_file_reads(args):
         obj = root / "caller.o"
         assemble(args, "caller.S", ["-DREF=answer"], obj)
         original = obj.read_bytes()
+        table = struct.unpack_from("<Q", original, 40)[0]
+        count = struct.unpack_from("<H", original, 60)[0]
+        no_names = bytearray(original)
+        struct.pack_into("<H", no_names, 62, 0)
+        huge_offset = bytearray(original)
+        struct.pack_into("<Q", huge_offset, 40, (1 << 64) - 1)
         cases = [
-            ("short", original[:63], 1, None),
-            ("at-limit", original.ljust(65536, b"\0"), 2, "not-found"),
-            ("too-long", original.ljust(65537, b"\0"), 1, "limit-exceeded"),
+            ("short", original[:63], 1, None, b"expected x86-64 little-endian ET_REL\n"),
+            ("short-table", original[:table + 64 * count - 1], 1, None, b"invalid section table\n"),
+            ("no-name-table", no_names, 1, None, b"invalid section name table\n"),
+            ("huge-offset", huge_offset, 1, None, b"invalid section table\n"),
+            ("at-limit", original.ljust(65536, b"\0"), 2, "not-found", b""),
+            ("too-long", original.ljust(65537, b"\0"), 1, "limit-exceeded", b""),
         ]
-        for label, data, reads, reason in cases:
+        for label, data, reads, reason, expected in cases:
             reference = None
             for route, *options in ROUTES:
                 for traced in (False, True):
@@ -149,9 +191,9 @@ def check_file_reads(args):
                     if observed != reference or list(directory.iterdir()) != [first] or first.read_bytes() != data:
                         raise RuntimeError(f"{directory.name}: output, diagnostic or files changed")
                     if reason:
-                        if run.returncode == 0 or run.stdout or f"code={reason}".encode() not in run.stderr:
+                        if run.returncode == 0 or run.stdout != expected or f"code={reason}".encode() not in run.stderr:
                             raise RuntimeError(f"{directory.name}: expected {reason}")
-                    elif observed != (0, b"expected x86-64 little-endian ET_REL\n", b""):
+                    elif observed != (0, expected, b""):
                         raise RuntimeError(f"{directory.name}: expected an invalid object")
                     if not traced:
                         continue
@@ -181,6 +223,7 @@ def main():
     parser.add_argument("--objcopy", default="objcopy")
     parser.add_argument("--nm", default="nm")
     args = parser.parse_args()
+    check_names(args)
     check_string_table(args)
     check_file_reads(args)
     for case, defines, main_offset, field, displacement in [

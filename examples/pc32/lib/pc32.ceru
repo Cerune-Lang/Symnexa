@@ -1,3 +1,5 @@
+import "std:bytes" as bytes;
+
 pub enum Field {
     Value { displacement: i64, bytes: [u8; 4] },
     Overflow
@@ -14,10 +16,6 @@ pub fn encode(delta: i64, addend: i64) -> Field {
     if displacement < -2147483648 || displacement > 2147483647 { return Field::Overflow {}; }
     mut word: = displacement;
     if word < 0 { word = word + 4294967296; }
-    mut bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    for (mut i: = 0; i < 4; i = i + 1) {
-        bytes[i] = u8(word & 255);
-        word = word >> 8;
-    }
-    return Field::Value { displacement: displacement, bytes: bytes };
+    field: = bytes::encode_u32_le(u32(word));
+    return Field::Value { displacement: displacement, bytes: field };
 }
