@@ -55,8 +55,16 @@ fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64
     if wanted > size { print("offset outside text"); return; }
     source_prefix: = text::to_bytes("cerune_origin_n");
     mir_prefix: = text::to_bytes("cerune_origin_mir_");
-    // The last position can hold a label just past the final byte.
-    mut hits: [i64] = array_repeat::<i64>(0, size + 1);
+    // Even if every row points at one byte, its count fits in width bits.
+    mut width: = 1;
+    mut mask: u64 = 1;
+    while mask < u64(count) {
+        width = width + 1;
+        mask = (mask << 1) | 1;
+    }
+    per_word: = 64 / width;
+    // Include the label just past the last byte, even at a word boundary.
+    mut hits: [u64] = array_repeat::<u64>(0, size / per_word + 1);
     // Keep only the requested spans until every row has passed validation.
     mut selected: [Span] = array_repeat::<Span>(Span { start: 0, end: 0 }, 0);
     mut names: = 0;
@@ -87,8 +95,13 @@ fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64
         if !identifier(borrow data[span.start..span.end]) { print("invalid origin name"); return; }
         origin_bytes = origin_bytes + length;
         pos: = i64(sym.value - code.base);
-        n: = hits[pos] + 1;
-        hits[pos] = n;
+        word: = pos / per_word;
+        shift: = u64((pos - word * per_word) * width);
+        // At most count rows can increment this field, so the addition
+        // cannot carry into the next field, even when bit 63 is in use.
+        updated: = hits[word] + (1u64 << shift);
+        hits[word] = updated;
+        n: = i64((updated >> shift) & mask);
         if n == 1 { positions = positions + 1; }
         if n == 2 { shared = shared + 1; }
         if n > peak { peak = n; }

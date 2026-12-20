@@ -64,6 +64,12 @@ target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --m
 
 [The measured input](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) has 841,745 origin names at 412,791 positions. The ELF reader accepts one executable section and at most one RELA table targeting that section. Inspection keeps the original bytes intact even with many rows in the table. The linking examples still apply a single relocation.
 
+### Counting names at each position
+
+The [reader](origins.ceru) uses the row count to choose enough bits for every symbol to share one position. A million rows need 20 bits per counter, so three counters fit in one 64-bit word. A label can follow the last instruction. The table covers positions from zero through the size of `.text`, inclusive.
+
+For example, [the million-row ELF](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7880781394) has 4,059,119 bytes of `.text`. Its 4,059,120 counters take 10,824,320 bytes. Allow additional array space for the input file and the names selected for display.
+
 ### Inspect a Windows object
 
 In the example above, change the `emit-obj` target to `x86_64-pc-windows-msvc`. Create `input.o` in a fresh directory and point `--file-root` there. The first two bytes `64 86` select the [COFF reader](lib/coff.ceru).

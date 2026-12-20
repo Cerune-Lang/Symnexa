@@ -306,12 +306,13 @@ def check_origins(args):
         files.mkdir()
         obj = files / "input.o"
 
-        def verify(case, options, expected):
+        def verify(case, options, expected, *, heap=None):
+            limits = [] if heap is None else ["--array-heap-limit", str(heap)]
             before = obj.read_bytes()
             for route in ("hir", "mir", "ssa", "vm"):
                 run = subprocess.run([args.cerune, "project", "run", "origins", "--manifest", manifest,
                                       "--allow-read", project, "--route", route, "--permissions-sha256", grants["sha256"],
-                                      "--file-root", files, "--", *options],
+                                      "--file-root", files, *limits, "--", *options],
                                      capture_output=True, text=True, timeout=60)
                 if run.returncode or run.stderr or run.stdout.splitlines() != expected:
                     raise RuntimeError(f"{case}/{route}: expected {expected}, got {run}")
@@ -424,6 +425,27 @@ def check_origins(args):
             verify(error, [str(pos)], [error])
 
         check_coff_origins(args, source, obj, verify, reject_link)
+
+        # The symbol count chooses the field width. Fill the top field of a
+        # word, cross to the next word and include the label at the text end.
+        for offsets in ([15] * 15, [12] * 16, [0, 14, 15, 15, 16, 16, 16, 4096],
+                        [7] * 255, [6] * 8 + [7] * 247 + [8]):
+            lines = [".text"]
+            previous = 0
+            for i, at in enumerate(offsets):
+                if at > previous:
+                    lines.append(f".zero {at - previous}")
+                prefix = "mir_" if i % 2 else "n"
+                lines.append(f"cerune_origin_{prefix}{i}:")
+                previous = at
+            subprocess.run([args.clang, "--target=x86_64-unknown-linux-gnu",
+                            "-x", "assembler", "-c", "-", "-o", obj],
+                           input=("\n".join(lines) + "\n").encode("ascii"), check=True)
+            offset, names, summary = origin_reference(args.nm, obj, True)
+            # 512 KiB is reserved for input. A table with one i64 per byte
+            # of the 4096-byte text would exceed the 16 KiB left for arrays.
+            verify(f"{len(offsets)} rows", [str(offset)], [*names, summary], heap=528 * 1024)
+            print(f"{len(offsets)} rows: {len(names)} names at {offset}, four routes match nm")
 
 
 def main():
