@@ -1,0 +1,102 @@
+import "std:bytes" as bytes;
+import "std:option" as opt;
+import "std:string" as text;
+
+// Sashimi emits an x86-64 object with .text first, followed by .rdata and optional .data.
+// Header offsets and row counts have at most 32 bits. Compute all products in u64.
+pub type Object {
+    table: u64, count: u64, sections: u64, text_size: u64,
+    strings: u64, string_size: u64
+}
+
+// Both the public entry point and inspect can receive short files.
+pub fn is_amd64(borrow data: [u8]) -> bool {
+    return bytes::read_le(borrow data, 0, 2) == opt::Option::<u64>::Some { value: 34404 }; // 0x8664
+}
+
+pub fn inspect(borrow data: [u8]) -> opt::Option<Object> {
+    length: = u64(array_len(data));
+    if !is_amd64(borrow data) { return opt::Option::<Object>::None {}; }
+    sections: u64 = bytes::read_le(borrow data, 2, 2)?;
+    table: u64 = bytes::read_le(borrow data, 8, 4)?;
+    count: u64 = bytes::read_le(borrow data, 12, 4)?;
+    extra: u64 = bytes::read_le(borrow data, 16, 2)?;
+    headers: = 20u64 + sections * 40;
+    strings: = table + count * 18;
+    if sections < 2 || sections > 3 || extra != 0
+        || headers > table || strings + 4 > length {
+        return opt::Option::<Object>::None {};
+    }
+    string_size: u64 = bytes::read_le(borrow data, i64(strings), 4)?;
+    if string_size < 4 || strings + string_size != length {
+        return opt::Option::<Object>::None {};
+    }
+    text_name: [u8; 8] = [46, 116, 101, 120, 116, 0, 0, 0];
+    executable: u64 = 1u64 << 29;
+    code: u64 = 1u64 << 5;
+    mut text_size: u64 = 0;
+    mut next: u64 = headers;
+    for (mut i: u64 = 0; i < sections; i = i + 1) {
+        at: = i64(20u64 + i * 40);
+        size: u64 = bytes::read_le(borrow data, at + 16, 4)?;
+        start: u64 = bytes::read_le(borrow data, at + 20, 4)?;
+        flags: u64 = bytes::read_le(borrow data, at + 36, 4)?;
+        if start < next || start + size > table {
+            return opt::Option::<Object>::None {};
+        }
+        next = start + size;
+        if i == 0 {
+            if !bytes::starts_with(borrow data[at..at + 8], borrow text_name)
+                || (flags & executable) == 0 || (flags & code) == 0 {
+                return opt::Option::<Object>::None {};
+            }
+            text_size = size;
+        } else if (flags & executable) != 0 {
+            return opt::Option::<Object>::None {};
+        }
+    }
+    return opt::Option::<Object>::Some { value: Object {
+        table: table, count: count, sections: sections, text_size: text_size,
+        strings: strings, string_size: string_size
+    } };
+}
+
+pub type Symbol { start: i64, end: i64, section: u64, value: u64 }
+
+// Short names fill up to eight bytes. Long names start at an offset from the
+// string table's size word. Sashimi emits no auxiliary rows.
+pub fn symbol(borrow data: [u8], obj: Object, index: u64) -> opt::Option<Symbol> {
+    length: = u64(array_len(data));
+    if index >= obj.count || obj.table > length || index >= (length - obj.table) / 18
+        || obj.strings > length || obj.string_size > length - obj.strings {
+        return opt::Option::<Symbol>::None {};
+    }
+    at: = i64(obj.table + index * 18);
+    value: u64 = bytes::read_le(borrow data, at + 8, 4)?;
+    section: u64 = bytes::read_le(borrow data, at + 12, 2)?;
+    if section > obj.sections || data[at + 17] != 0 {
+        return opt::Option::<Symbol>::None {};
+    }
+    mut start: = at;
+    mut end: = at;
+    if data[at] == 0 {
+        zero: u64 = bytes::read_le(borrow data, at, 4)?;
+        offset: u64 = bytes::read_le(borrow data, at + 4, 4)?;
+        if zero != 0 || offset < 4 || offset >= obj.string_size {
+            return opt::Option::<Symbol>::None {};
+        }
+        start = i64(obj.strings + offset);
+        stop: = i64(obj.strings + obj.string_size);
+        nul: [u8; 1] = [0u8];
+        size: i64 = bytes::find(borrow data[start..stop], borrow nul)?;
+        end = start + size;
+    } else {
+        while end < at + 8 && data[end] != 0 { end = end + 1; }
+    }
+    if start == end || text::validate_utf8_slice(borrow data[start..end]) >= 0 {
+        return opt::Option::<Symbol>::None {};
+    }
+    return opt::Option::<Symbol>::Some { value: Symbol {
+        start: start, end: end, section: section, value: value
+    } };
+}
