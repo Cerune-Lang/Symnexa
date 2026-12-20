@@ -55,12 +55,20 @@ cerune_origin_n2_main_2
 | `source`, `mir`, `origin_bytes` | 実行用セクションに定義された `cerune_origin_n` ＋数字と `cerune_origin_mir_` で始まる名前の件数と合計バイト数 |
 | `positions`, `shared`, `max_at_one` | 出自の名前がある位置の数、うち複数の名前がある位置の数、1か所の最大件数 |
 
-既定の入力上限は 65,536 バイトです。大きな入力には実行時の引数に `--max-bytes 67108864` を付けます。読取りの予約と位置の集計に配列を使うため、ビルド時に配列に使えるバイト数も指定します。次は Windows で [Ribuné](https://github.com/Cerune-Lang/Ribune/tree/b258ae564fb0adac251e67657d7b87f054b0d3e7) の Linux 向け Object を `target/inspect/input.o` として読む例です。
+既定の読取り上限は 65,536 バイトです。大きなファイルを調べるときは、`--max-bytes` に `input.o` のバイト数を指定します。次は Windows で [Ribuné](https://github.com/Cerune-Lang/Ribune/tree/b258ae564fb0adac251e67657d7b87f054b0d3e7) の Linux 向け Object を `target/inspect/input.o` として読む例です。
 
 ```sh
 cerune project build native origins --manifest Cerune.toml --allow-read . --target x86_64-pc-windows-msvc --linker <clang> -o target/origins --array-heap-limit 1073741824
 target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --max-bytes 67108864
 ```
+
+この例は最大 67,108,864 バイトを読みます。Cerune は入力の上限 1 バイトにつき配列用に 8 バイトを予約し、位置ごとの集計にも配列を使います。大きな入力なら、実行時の `--max-bytes` とビルド時の `--array-heap-limit` を合わせて調整します。
+
+| 診断 | 停止した時点 |
+| --- | --- |
+| `invalid-limit` | 入力の上限が `std:fs::bytes` の最大値 2,147,483,647 を超えたとき |
+| `budget-exceeded` | ファイルを開く前に、読取りの予約が配列の残り容量を超えたとき |
+| `limit-exceeded` | 指定バイト数まで読んだ後に、続きの 1 バイトを確認したとき。この 1 バイトも消費数に含みます |
 
 [検証に使った入力](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) は出自の名前が841,745件、位置が412,791か所です。ELF の読取りは実行用セクション1個と、そこを指す RELA 表が最大1個の入力に対応します。集計時は表の中に複数の行があっても元のバイト列を保ちます。リンクの例は従来どおり1件を適用します。
 
