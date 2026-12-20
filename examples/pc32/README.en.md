@@ -55,12 +55,20 @@ This single position traces back to MIR block 0, its instruction 0 and source no
 | `source`, `mir`, `origin_bytes` | Counts and combined length of names defined in executable code starting with `cerune_origin_n` followed by a digit or with `cerune_origin_mir_` |
 | `positions`, `shared`, `max_at_one` | Distinct positions with origin names, positions with multiple names and the largest number at one position |
 
-The input limit defaults to 65,536 bytes. Larger inputs accept up to `--max-bytes 67108864`. Both the read reservation and the per-position counts use array storage. Set the array budget when building the application. This example runs on Windows and reads a Linux object for [Ribuné](https://github.com/Cerune-Lang/Ribune/tree/b258ae564fb0adac251e67657d7b87f054b0d3e7) placed at `target/inspect/input.o`.
+The default read limit is 65,536 bytes. For a larger file, pass its size in bytes to `--max-bytes`. This example runs on Windows and reads a Linux object for [Ribuné](https://github.com/Cerune-Lang/Ribune/tree/b258ae564fb0adac251e67657d7b87f054b0d3e7) placed at `target/inspect/input.o`.
 
 ```sh
 cerune project build native origins --manifest Cerune.toml --allow-read . --target x86_64-pc-windows-msvc --linker <clang> -o target/origins --array-heap-limit 1073741824
 target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --max-bytes 67108864
 ```
+
+This example reads up to 67,108,864 bytes. Cerune reserves eight bytes of array storage per byte of the input limit. Counting labels at each position also uses array storage. For larger objects, adjust both the run-time `--max-bytes` and the build-time `--array-heap-limit`.
+
+| Diagnostic | When reading stops |
+| --- | --- |
+| `invalid-limit` | The requested limit exceeds the `std:fs::bytes` maximum of 2,147,483,647 bytes. |
+| `budget-exceeded` | The reservation exceeds the remaining array budget before opening the file. |
+| `limit-exceeded` | A one-byte probe after the requested length found more input. The count of consumed bytes includes the probe. |
 
 [The measured input](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) has 841,745 origin names at 412,791 positions. The ELF reader accepts one executable section and at most one RELA table targeting that section. Inspection keeps the original bytes intact even with many rows in the table. The linking examples still apply a single relocation.
 

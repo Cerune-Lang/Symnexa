@@ -1,6 +1,7 @@
 """Compare Cerune ELF and COFF observations with nm and PC32 results with the Rust linker."""
 import argparse
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -306,7 +307,8 @@ def check_origins(args):
         files.mkdir()
         obj = files / "input.o"
 
-        def verify(case, options, expected, *, heap=None):
+        def verify(case, options, expected, *, heap=None, failure=None):
+            reference = None
             limits = [] if heap is None else ["--array-heap-limit", str(heap)]
             before = obj.read_bytes()
             for route in ("hir", "mir", "ssa", "vm"):
@@ -314,8 +316,21 @@ def check_origins(args):
                                       "--allow-read", project, "--route", route, "--permissions-sha256", grants["sha256"],
                                       "--file-root", files, *limits, "--", *options],
                                      capture_output=True, text=True, timeout=60)
-                if run.returncode or run.stderr or run.stdout.splitlines() != expected:
+                if run.stdout.splitlines() != expected or run.returncode != int(failure is not None):
                     raise RuntimeError(f"{case}/{route}: expected {expected}, got {run}")
+                if failure is None:
+                    if run.stderr:
+                        raise RuntimeError(f"{case}/{route}: {run.stderr}")
+                else:
+                    phase, code, limit, transferred = failure
+                    prefix = f"cerune: file-v1 operation=read-bytes phase={phase} code={code} limit={limit} "
+                    # The VM may also describe the bytecode instruction after the source span.
+                    diagnostic = run.stderr.partition(" at ")[0]
+                    if (not diagnostic.startswith(prefix) or f" transferred={transferred} " not in diagnostic
+                            or not re.search(r" node=\d+ file=\d+ bytes=\d+\.\.\d+$", diagnostic)
+                            or (reference is not None and diagnostic != reference)):
+                        raise RuntimeError(f"{case}/{route}: unexpected stop {run.stderr}")
+                    reference = diagnostic
                 if list(files.iterdir()) != [obj] or obj.read_bytes() != before:
                     raise RuntimeError(f"{case}/{route}: changed input directory")
 
@@ -331,7 +346,16 @@ def check_origins(args):
         raw = obj.read_bytes()
         verify("exact read", ["--max-bytes", str(len(raw))], [summary])
         verify("negative", ["-1"], ["expected a decimal text offset"])
-        verify("too large", ["--max-bytes", "67108865"], ["expected --max-bytes in 1..67108864"])
+        for value in ("0", "-1", "9223372036854775808"):
+            verify(f"invalid size {value}", ["--max-bytes", value], ["expected a positive i64 for --max-bytes"])
+        # A small heap exercises large limits without allocating a large fixture.
+        for limit in (67108865, 2147483647):
+            verify(f"reserve {limit}", ["--max-bytes", str(limit)], [], heap=65536,
+                   failure=("reserve", "budget-exceeded", limit, 0))
+        verify("file limit", ["--max-bytes", "2147483648"], [],
+               failure=("validate", "invalid-limit", 2147483648, 0))
+        verify("short by one", ["--max-bytes", str(len(raw) - 1)], [],
+               failure=("read", "limit-exceeded", len(raw) - 1, len(raw)))
         verify("past text", ["9223372036854775807"], ["offset outside text"])
         def reject_link(reason):
             before = obj.read_bytes()

@@ -134,9 +134,10 @@ fn main() -> void {
     mut first: = 0;
     if argument(0) == "--max-bytes" {
         num::ParseI64::Value { value: maximum } = num::parse_i64(argument(1)) else {
-            print("expected --max-bytes in 1..67108864"); return;
+            print("expected a positive i64 for --max-bytes"); return;
         };
-        if maximum < 1 || maximum > 67108864 { print("expected --max-bytes in 1..67108864"); return; }
+        if maximum < 1 { print("expected a positive i64 for --max-bytes"); return; }
+        // read_bytes checks the requested reservation against the available array budget.
         limit = maximum;
         first = 2;
     }
