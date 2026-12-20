@@ -11,6 +11,10 @@ roots = ["examples/pc32"]
 kind = "library"
 entry = "examples/pc32/lib/pc32.ceru"
 
+[targets.origins]
+kind = "application"
+entry = "examples/pc32/origins.ceru"
+
 [targets.apply]
 kind = "application"
 entry = "examples/pc32/apply.ceru"

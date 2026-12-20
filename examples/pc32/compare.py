@@ -1,4 +1,4 @@
-"""Compare one ELF64 PC32 relocation against the Rust LiseOS linker."""
+"""Compare Cerune ELF observations with nm and PC32 results with the Rust LiseOS linker."""
 import argparse
 import json
 import shutil
@@ -215,6 +215,124 @@ def check_file_reads(args):
             print(f"{label}: {reads} read(s), {reason or 'invalid ELF'}, four routes with and without tracing")
 
 
+def origin_reference(nm, obj, annotated):
+    """nm -p keeps the ELF symbol order, including names sharing an offset."""
+    rows = [line.split() for line in subprocess.check_output([nm, "-p", "-P", obj]).splitlines()]
+    labels = {}
+    source = mir = length = 0
+    for name, kind, *fields in rows:
+        if kind.lower() != b"t":
+            continue
+        if name.startswith(b"cerune_origin_n"):
+            source += 1
+        elif name.startswith(b"cerune_origin_mir_"):
+            mir += 1
+        else:
+            continue
+        length += len(name)
+        labels.setdefault(int(fields[0], 16), []).append(name.decode("ascii"))
+    sizes = [len(names) for names in labels.values()]
+    if annotated and (not source or not mir or max(sizes) < 2):
+        raise RuntimeError("expected source and MIR labels, including a shared position")
+    if not annotated and labels:
+        raise RuntimeError("unexpected labels without --annotate-origins")
+    position = max(labels, key=lambda p: len(labels[p]), default=0)
+    summary = (f"{{symbols: {len(rows)}, name_bytes: {sum(len(row[0]) for row in rows)}, "
+               f"source: {source}, mir: {mir}, origin_bytes: {length}, positions: {len(labels)}, "
+               f"shared: {sum(size > 1 for size in sizes)}, max_at_one: {max(sizes, default=0)}}}")
+    return position, labels.get(position, []), summary
+
+
+def check_origins(args):
+    project = HERE.parents[1]
+    manifest = project / "Cerune.toml"
+    plan = json.loads(subprocess.check_output(
+        [args.cerune, "project", "plan", "origins", "--manifest", manifest, "--json"]))
+    grants = plan["run_permissions"]
+    if grants["file-read"] != ["input.o"] or any(grants[key] for key in ("file-create", "process-targets", "tcp-targets")):
+        raise RuntimeError("expected read-only access to input.o")
+
+    with tempfile.TemporaryDirectory(prefix="symnexa-origins-") as tmp:
+        root = Path(tmp)
+        source = root / "value.ceru"
+        source.write_bytes(b"print(7 * 8);\n")
+        files = root / "files"
+        files.mkdir()
+        obj = files / "input.o"
+
+        def verify(case, options, expected):
+            before = obj.read_bytes()
+            for route in ("hir", "mir", "ssa", "vm"):
+                run = subprocess.run([args.cerune, "project", "run", "origins", "--manifest", manifest,
+                                      "--allow-read", project, "--route", route, "--permissions-sha256", grants["sha256"],
+                                      "--file-root", files, "--", *options],
+                                     capture_output=True, text=True, timeout=60)
+                if run.returncode or run.stderr or run.stdout.splitlines() != expected:
+                    raise RuntimeError(f"{case}/{route}: expected {expected}, got {run}")
+                if list(files.iterdir()) != [obj] or obj.read_bytes() != before:
+                    raise RuntimeError(f"{case}/{route}: changed input directory")
+
+        for label, flags in [("plain", []), ("ssa", ["--ssa", "--annotate-origins"]),
+                             ("mir", ["--annotate-origins"])]:
+            obj.unlink(missing_ok=True)
+            subprocess.run([args.cerune, "emit-obj", source, "--target", "x86_64-unknown-linux-gnu",
+                            *flags, "-o", obj], check=True)
+            offset, names, summary = origin_reference(args.nm, obj, bool(flags))
+            verify(label, [str(offset)], [*names, summary])
+            print(f"{label}: {len(names)} names at {offset}, four routes match nm")
+
+        raw = obj.read_bytes()
+        verify("exact read", ["--max-bytes", str(len(raw))], [summary])
+        verify("negative", ["-1"], ["expected a decimal text offset"])
+        verify("too large", ["--max-bytes", "67108865"], ["expected --max-bytes in 1..67108864"])
+        verify("past text", ["9223372036854775807"], ["offset outside text"])
+        # The same object contains many relocations. The one-field linker must still reject it.
+        for route, *options in ROUTES:
+            run = subprocess.run([args.cerune, route, HERE / "apply.ceru", *options, "--file-root", files],
+                                 check=True, capture_output=True, text=True, timeout=60)
+            if run.stdout.splitlines() != ["expected one relocation into text"] or list(files.iterdir()) != [obj]:
+                raise RuntimeError(f"{route}: unexpected multi-field link {run}")
+
+        # A name containing a line break must not print even the preceding valid aliases.
+        last = names[-1].encode("ascii")
+        if raw.count(last + b"\0") != 1:
+            raise RuntimeError("expected one copy of the selected name")
+        obj.write_bytes(raw.replace(last + b"\0", last[:-1] + b"\n\0"))
+        verify("invalid alias", [str(offset)], ["invalid origin name"])
+        table = struct.unpack_from("<Q", raw, 40)[0]
+        count = struct.unpack_from("<H", raw, 60)[0]
+        sections = range(table, table + 64 * count, 64)
+        rela, = [at for at in sections if struct.unpack_from("<I", raw, at + 4)[0] == 4]
+        symtab, = [at for at in sections if struct.unpack_from("<I", raw, at + 4)[0] == 2]
+        code, = [at for at in sections if struct.unpack_from("<Q", raw, at + 8)[0] & 6 == 6]
+        end = struct.unpack_from("<Q", raw, code + 32)[0]
+        start, length = struct.unpack_from("<QQ", raw, symtab + 24)
+        names_index = struct.unpack_from("<I", raw, symtab + 40)[0]
+        strings = struct.unpack_from("<Q", raw, table + 64 * names_index + 24)[0]
+        # Labels can share the position just past the last instruction. Exercise list growth.
+        moved = bytearray(raw)
+        aliases = []
+        for row in range(start, start + length, 24):
+            name_at = strings + struct.unpack_from("<I", raw, row)[0]
+            if raw.startswith(b"cerune_origin_", name_at):
+                aliases.append(row)
+                struct.pack_into("<Q", moved, row + 8, end)
+        obj.write_bytes(moved)
+        position, all_names, stats = origin_reference(args.nm, obj, True)
+        if position != end or len(all_names) <= 4 or len(all_names) != len(aliases):
+            raise RuntimeError("expected more than four aliases at the end of the code")
+        verify("shared end", [str(end)], [*all_names, stats])
+        struct.pack_into("<Q", moved, aliases[-1] + 8, end + 1)
+        obj.write_bytes(moved)
+        verify("past end", [str(end)], ["symbol outside text"])
+
+        partial = bytearray(raw)
+        size = struct.unpack_from("<Q", partial, rela + 32)[0]
+        struct.pack_into("<Q", partial, rela + 32, size - 1)
+        obj.write_bytes(partial)
+        verify("incomplete RELA", [], ["invalid RELA table for text"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cerune", required=True)
@@ -223,6 +341,7 @@ def main():
     parser.add_argument("--objcopy", default="objcopy")
     parser.add_argument("--nm", default="nm")
     args = parser.parse_args()
+    check_origins(args)
     check_names(args)
     check_string_table(args)
     check_file_reads(args)

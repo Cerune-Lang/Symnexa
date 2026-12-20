@@ -1,0 +1,117 @@
+import "lib/elf.ceru" as elf;
+import "std:bytes" as bytes;
+import "std:env" as env;
+import "std:fs::bytes" as fs;
+import "std:num" as num;
+import "std:option" as opt;
+import "std:string" as text;
+
+// Count each row even when several rows share a name.
+type Report {
+    symbols: i64, name_bytes: i64, source: i64, mir: i64, origin_bytes: i64,
+    positions: i64, shared: i64, max_at_one: i64
+}
+
+// Cerune labels use ASCII identifiers. Only print such names from the input.
+fn identifier(borrow name: [u8]) -> bool {
+    for (c: u8 in borrow name) {
+        if c != 95 && !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn report(borrow data: [u8], obj: elf::Object, wanted: i64) -> void {
+    size: = i64(obj.text.size);
+    if wanted > size { print("offset outside text"); return; }
+    source_prefix: = text::to_bytes("cerune_origin_n");
+    mir_prefix: = text::to_bytes("cerune_origin_mir_");
+    count: = i64(obj.sym.size / 24);
+    if count == 0 { print("missing null symbol"); return; }
+    // The last position can hold a label just past the final byte.
+    mut hits: [i64] = array_repeat::<i64>(0, size + 1);
+    // Keep only the requested spans until every row has passed validation.
+    mut selected: [elf::Name] = array_repeat::<elf::Name>(elf::Name { start: 0, end: 0 }, 0);
+    mut names: = 0;
+    mut source: = 0;
+    mut mir: = 0;
+    mut origin_bytes: = 0;
+    mut positions: = 0;
+    mut shared: = 0;
+    mut peak: = 0;
+    for (mut i: = 1; i < count; i = i + 1) {
+        opt::Option::<elf::Symbol>::Some { value: sym } = elf::symbol(borrow data, obj.sym, u64(i)) else {
+            print("invalid symbol table"); return;
+        };
+        opt::Option::<elf::Name>::Some { value: span } = elf::name_range(borrow data, obj.names, sym.name) else {
+            print("invalid symbol name"); return;
+        };
+        length: = span.end - span.start;
+        names = names + length;
+        if sym.section != obj.text_index { continue; }
+        if sym.value > obj.text.size { print("symbol outside text"); return; }
+        if length > array_len(source_prefix) && bytes::starts_with(borrow data[span.start..span.end], borrow source_prefix) {
+            digit: = data[span.start + array_len(source_prefix)];
+            if digit < 48 || digit > 57 { continue; }
+            source = source + 1;
+        } else if length > array_len(mir_prefix) && bytes::starts_with(borrow data[span.start..span.end], borrow mir_prefix) {
+            mir = mir + 1;
+        } else { continue; }
+        if !identifier(borrow data[span.start..span.end]) { print("invalid origin name"); return; }
+        origin_bytes = origin_bytes + length;
+        pos: = i64(sym.value);
+        n: = hits[pos] + 1;
+        hits[pos] = n;
+        if n == 1 { positions = positions + 1; }
+        if n == 2 { shared = shared + 1; }
+        if n > peak { peak = n; }
+        if wanted == pos {
+            if array_len(selected) == array_capacity(selected) {
+                array_reserve(selected, 2 * array_len(selected) + 4);
+            }
+            if !array_try_push(selected, span) { print("missing name slot"); return; }
+        }
+    }
+    for (span: elf::Name in borrow selected) {
+        text::FromUtf8::Ok { text: name } = text::try_from_utf8_slice(borrow data[span.start..span.end]) else {
+            print("invalid origin name"); return;
+        };
+        print(name);
+    }
+    print(Report { symbols: count - 1, name_bytes: names, source: source, mir: mir,
+        origin_bytes: origin_bytes, positions: positions, shared: shared, max_at_one: peak });
+}
+
+fn argument(index: i64) -> string {
+    match env::arg(index) {
+        env::Argument::Value { text: value } => { return value; },
+        env::Argument::Missing {} => { return ""; },
+    }
+}
+
+fn main() -> void {
+    mut limit: = 65536;
+    mut first: = 0;
+    if argument(0) == "--max-bytes" {
+        num::ParseI64::Value { value: maximum } = num::parse_i64(argument(1)) else {
+            print("expected --max-bytes in 1..67108864"); return;
+        };
+        if maximum < 1 || maximum > 67108864 { print("expected --max-bytes in 1..67108864"); return; }
+        limit = maximum;
+        first = 2;
+    }
+    mut wanted: = -1;
+    if env::arg_count() > first {
+        num::ParseI64::Value { value: n } = num::parse_i64(argument(first)) else {
+            print("expected a decimal text offset"); return;
+        };
+        if n < 0 || env::arg_count() != first + 1 { print("expected a decimal text offset"); return; }
+        wanted = n;
+    }
+    data: [u8] = fs::read_bytes("input.o", limit);
+    match elf::inspect_tables(borrow data) {
+        elf::Inspection::Valid { object: obj } => { report(borrow data, obj, wanted); },
+        elf::Inspection::Invalid { reason: why } => { print(why); },
+    }
+}

@@ -1,5 +1,8 @@
 schema = 1
 
+[run.origins]
+file-read = ["input.o"]
+
 [run.apply]
 file-read = ["input.o"]
 file-create = ["text.bin"]
