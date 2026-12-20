@@ -34,3 +34,7 @@ entry = "examples/pc32/field_test.ceru"
 [targets.section-test]
 kind = "test"
 entry = "examples/pc32/section_test.ceru"
+
+[targets.name-test]
+kind = "test"
+entry = "examples/pc32/name_test.ceru"

@@ -100,6 +100,8 @@ Use the [Cerune v0.12.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.1
 
 The [section table test](section_test.ceru) places two 64-byte rows after one leading byte. It checks all eight values in the second row, including their high bytes, then drops the last byte and expects `None`. Cerune counts eight bytes per `[u8]` element, so the [array allocation limit](../../Cerune.test.toml) is 129 × 8 = 1,032 bytes.
 
+The [string table test](name_test.ceru) reads `main` at `[2, 6)` and its suffix `in` at `[4, 6)`. Shortening the table by one byte leaves the NUL in the file but outside the table, so the lookup returns `None`. The empty name at `[1, 1)` is still readable. All four routes borrow a fixed array with the dynamic array allocation limit set to zero.
+
 Like [Repolarium](https://github.com/Cerune-Lang/Repolarium/tree/7a171ef), the reader uses `find` to locate the terminating NUL. It searches within the string table, checks the borrowed bytes before the NUL for valid UTF-8, and copies only names needed for later comparison.
 
 [The comparison](compare.py) gets a displacement of 13 when both objects use `水鳥`. An extra export named `mainly` leaves the entry at `main`. Composed and decomposed spellings of `é` look alike but have different bytes, so the reference stays unresolved. A NUL just past the end of the string table or invalid UTF-8 in a symbol or section name stops the example before it creates an output file.
