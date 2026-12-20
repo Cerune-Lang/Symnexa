@@ -7,6 +7,10 @@ anchor:
 #endif
     .byte 0x90
 main:
+#ifdef ORIGINS
+cerune_origin_mir_main_bb0_i0_lir1:
+cerune_origin_n7_main_1:
+#endif
     ret
 field:
     .long 0x12345678

@@ -16,16 +16,16 @@ Symnexa will resolve symbols and relocations in object files and produce executa
 | Program headers | Read-only, executable, and writable `PT_LOAD` segments |
 | Excluded | Dynamic linking, shared libraries, TLS, PE executables |
 
-File format and target ABI are separate concerns. COFF input can be investigated after the ELF boot case works.
+The LiseOS boot test checks the entry address and execute permission in an x86-64 ELF. COFF input is a possible extension.
 
 ## Linking
 
 1. Parse the ELF header, sections, symbols, and relocation entries.
-2. Check duplicate and unresolved symbols; calculate their final addresses.
-3. Place sections using their alignment and size. Allocate `.bss` in memory without writing its contents to the file.
-4. Apply supported relocations, reporting unsupported kinds explicitly.
-5. Emit ELF and `PT_LOAD` headers and set the entry address.
-6. Validate unresolved references and segment layout.
+2. Place sections by size and alignment. Reserve memory for `.bss`.
+3. Check for duplicate public symbols and locate the single defined `main` in executable memory.
+4. Resolve references and apply each relocation. Report unresolved references and unsupported relocation kinds.
+5. Record local origin labels and public symbols. Write the section table, ELF header and `PT_LOAD` entries.
+6. Use the LiseOS audit script to check the entry point and segment layout of the resulting ELF.
 
 The Rust implementation handles `R_X86_64_64`, `R_X86_64_PC32`, `R_X86_64_PLT32`, `R_X86_64_32`, and `R_X86_64_32S`, and rejects unsupported types.
 
@@ -34,6 +34,14 @@ The Rust implementation handles `R_X86_64_64`, `R_X86_64_PC32`, `R_X86_64_PLT32`
 [SectionHeader](../../src/elf.rs) reads and writes the ten fields of each 64-byte row in file order. In the `.symtab` header, `link` at offset 40 selects the string table for names. The `info` field at offset 44 identifies the first non-local symbol.
 
 [The linker](../../src/link.rs) sets the fields by name. The Rust test reads a row containing the byte values 0 through 63, then writes it back and checks every byte. The [Cerune test](../../examples/pc32/section_test.ceru) reads `link` and `info` at the same offsets and checks their high bytes.
+
+### Trace machine code back to source
+
+Symnexa keeps local labels starting with `cerune_origin_` from executable sections in input order, then in each object's symbol table order. Repeated names and aliases at the same address keep their own rows. Global and weak definitions resolve external references.
+
+If the first object contributes four bytes and the next one needs 16-byte alignment, the second contribution begins at output `.text + 16`. A label one byte into it has value `0xffffffff80001000 + 16 + 1`. Pass `-- 17` to [origins in Cerune](../../examples/pc32/README.en.md) to look up that label.
+
+Output `.symtab` starts with the null entry followed by local origin labels, then public names. Its `sh_info` counts all local rows including the null entry. The symbol and string tables sit outside the loadable segments, so retaining these names preserves the entry point and instruction bytes.
 
 ## Segment placement
 

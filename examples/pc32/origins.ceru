@@ -50,7 +50,9 @@ fn report(borrow data: [u8], obj: elf::Object, wanted: i64) -> void {
         length: = span.end - span.start;
         names = names + length;
         if sym.section != obj.text_index { continue; }
-        if sym.value > obj.text.size { print("symbol outside text"); return; }
+        if sym.value < obj.text_base || sym.value - obj.text_base > obj.text.size {
+            print("symbol outside text"); return;
+        }
         if length > array_len(source_prefix) && bytes::starts_with(borrow data[span.start..span.end], borrow source_prefix) {
             digit: = data[span.start + array_len(source_prefix)];
             if digit < 48 || digit > 57 { continue; }
@@ -60,7 +62,7 @@ fn report(borrow data: [u8], obj: elf::Object, wanted: i64) -> void {
         } else { continue; }
         if !identifier(borrow data[span.start..span.end]) { print("invalid origin name"); return; }
         origin_bytes = origin_bytes + length;
-        pos: = i64(sym.value);
+        pos: = i64(sym.value - obj.text_base);
         n: = hits[pos] + 1;
         hits[pos] = n;
         if n == 1 { positions = positions + 1; }

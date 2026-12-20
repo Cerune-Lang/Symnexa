@@ -215,7 +215,7 @@ def check_file_reads(args):
             print(f"{label}: {reads} read(s), {reason or 'invalid ELF'}, four routes with and without tracing")
 
 
-def origin_reference(nm, obj, annotated):
+def origin_reference(nm, obj, annotated, base=0):
     """nm -p keeps the ELF symbol order, including names sharing an offset."""
     rows = [line.split() for line in subprocess.check_output([nm, "-p", "-P", obj]).splitlines()]
     labels = {}
@@ -230,7 +230,7 @@ def origin_reference(nm, obj, annotated):
         else:
             continue
         length += len(name)
-        labels.setdefault(int(fields[0], 16), []).append(name.decode("ascii"))
+        labels.setdefault(int(fields[0], 16) - base, []).append(name.decode("ascii"))
     sizes = [len(names) for names in labels.values()]
     if annotated and (not source or not mir or max(sizes) < 2):
         raise RuntimeError("expected source and MIR labels, including a shared position")
@@ -286,12 +286,16 @@ def check_origins(args):
         verify("negative", ["-1"], ["expected a decimal text offset"])
         verify("too large", ["--max-bytes", "67108865"], ["expected --max-bytes in 1..67108864"])
         verify("past text", ["9223372036854775807"], ["offset outside text"])
-        # The same object contains many relocations. The one-field linker must still reject it.
-        for route, *options in ROUTES:
-            run = subprocess.run([args.cerune, route, HERE / "apply.ceru", *options, "--file-root", files],
-                                 check=True, capture_output=True, text=True, timeout=60)
-            if run.stdout.splitlines() != ["expected one relocation into text"] or list(files.iterdir()) != [obj]:
-                raise RuntimeError(f"{route}: unexpected multi-field link {run}")
+        def reject_link(reason):
+            before = obj.read_bytes()
+            for route, *options in ROUTES:
+                run = subprocess.run([args.cerune, route, HERE / "apply.ceru", *options, "--file-root", files],
+                                     check=True, capture_output=True, text=True, timeout=60)
+                if (run.stdout.splitlines() != [reason] or run.stderr
+                        or list(files.iterdir()) != [obj] or obj.read_bytes() != before):
+                    raise RuntimeError(f"{route}: unexpected link result {run}")
+
+        reject_link("expected one relocation into text")
 
         # A name containing a line break must not print even the preceding valid aliases.
         last = names[-1].encode("ascii")
@@ -326,11 +330,52 @@ def check_origins(args):
         obj.write_bytes(moved)
         verify("past end", [str(end)], ["symbol outside text"])
 
+        # The freestanding LiseOS kernel has a RELA header with zero rows.
+        empty = bytearray(raw)
+        struct.pack_into("<Q", empty, rela + 32, 0)
+        obj.write_bytes(empty)
+        verify("empty RELA", [str(offset)], [*names, summary])
+        reject_link("expected one relocation into text")
+        struct.pack_into("<Q", empty, rela + 56, 0)
+        obj.write_bytes(empty)
+        verify("empty RELA without stride", [], ["invalid RELA table for text"])
+
         partial = bytearray(raw)
         size = struct.unpack_from("<Q", partial, rela + 32)[0]
         struct.pack_into("<Q", partial, rela + 32, size - 1)
         obj.write_bytes(partial)
         verify("incomplete RELA", [], ["invalid RELA table for text"])
+
+        # Two local labels share main's first byte. The linked values are high virtual addresses.
+        assemble(args, "input.S", ["-DORIGINS"], obj)
+        pos, aliases, summary = origin_reference(args.nm, obj, True)
+        if pos != 1 or len(aliases) != 2:
+            raise RuntimeError("expected both labels one byte into text")
+        verify("before link", [str(pos)], [*aliases, summary])
+        image = root / "linked.elf"
+        subprocess.run([args.symnexa, "link", "--liseos", "-o", image, obj], check=True)
+        linked = image.read_bytes()
+        entry, rx, _ = rx_segment(linked)
+        if entry != TEXT_BASE + pos or rx[3] != TEXT_BASE:
+            raise RuntimeError("unexpected placement of main")
+        obj.write_bytes(linked)
+        offset, names, stats = origin_reference(args.nm, obj, True, TEXT_BASE)
+        if (offset, names) != (pos, aliases):
+            raise RuntimeError("link changed the order or offset of local labels")
+        verify("after link", [str(pos)], [*aliases, stats])
+        reject_link("expected x86-64 little-endian ET_REL")
+        print(f"linked: {len(names)} labels at text+{pos}, four routes match nm before and after")
+
+        table = struct.unpack_from("<Q", linked, 40)[0]
+        count = struct.unpack_from("<H", linked, 60)[0]
+        code, = [at for at in range(table, table + 64 * count, 64)
+                 if struct.unpack_from("<Q", linked, at + 8)[0] & 6 == 6]
+        for base, error in [(TEXT_BASE + pos + 1, "symbol outside text"),
+                            (2**64 - 1, "text address overflow")]:
+            invalid = bytearray(linked)
+            struct.pack_into("<Q", invalid, code + 16, base)
+            obj.write_bytes(invalid)
+            verify(error, [str(pos)], [error])
 
 
 def main():

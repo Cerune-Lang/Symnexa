@@ -464,6 +464,28 @@ pub fn link_liseos(objects: &[ElfObject]) -> Result<Vec<u8>, String> {
 
     let mut symbols = vec![0u8; 24]; // mandatory null symbol
     let mut strings = vec![0u8];
+    // Retain Cerune's local code labels in object and row order, including aliases.
+    // Only the globals above participate in resolving another object's references.
+    for (oi, obj) in objects.iter().enumerate() {
+        for (si, sym) in obj.symbols.iter().enumerate() {
+            if sym.info >> 4 != 0
+                || !sym.name.starts_with("cerune_origin_")
+                || matches!(sym.section, SHN_UNDEF | SHN_ABS)
+            {
+                continue;
+            }
+            let Some(Some(loc)) = p.input_locations[oi].get(sym.section as usize) else {
+                continue;
+            };
+            if loc.group != Group::Text {
+                continue;
+            }
+            let value = defined_symbol(objects, &p, &l, oi, si)?;
+            let name = add_string(&mut strings, &sym.name)?;
+            write_sym(&mut symbols, name, sym.info, sym.other, 1, value, sym.size);
+        }
+    }
+    let first_public = u32::try_from(symbols.len() / 24).map_err(|_| "too many local symbols")?;
     let mut public = globals
         .iter()
         .map(|(name, owner)| (name.as_str(), *owner))
@@ -582,7 +604,7 @@ pub fn link_liseos(objects: &[ElfObject]) -> Result<Vec<u8>, String> {
             offset: symoff,
             size: symbols.len() as u64,
             link: 7, // .strtab
-            info: 1, // Index of the first non-local symbol.
+            info: first_public,
             align: 8,
             entsize: 24,
             ..Default::default()
@@ -722,6 +744,84 @@ mod tests {
             .any(|b| b == LIMINE_REQUESTS[0].to_le_bytes()));
         assert!(img.windows(4).any(|b| b == b"main"));
     }
+    fn origin(value: u64) -> Symbol {
+        Symbol {
+            name: "cerune_origin_n7_main_1".into(),
+            section: 1,
+            value,
+            size: 0,
+            info: 0,
+            other: 0,
+        }
+    }
+
+    #[test]
+    fn local_origins_keep_both_addresses_after_alignment() {
+        use crate::elf::{u16_at, u32_at, u64_at};
+        let mut first = fixture();
+        let mut second = fixture();
+        second.symbols[1].name = "other".into();
+        let plain = link_liseos(&[first.clone(), second.clone()]).unwrap();
+        first.symbols.extend([
+            origin(1),
+            Symbol {
+                name: "private".into(),
+                ..origin(0)
+            },
+            Symbol {
+                section: SHN_ABS,
+                ..origin(2)
+            },
+        ]);
+        second.symbols.push(origin(4)); // one past the last instruction
+        let img = link_liseos(&[first, second]).unwrap();
+
+        let symtab = u64_at(&img, 40).unwrap() + 6 * 64;
+        let start = u64_at(&img, symtab + 24).unwrap();
+        let strings = u64_at(&img, symtab + 64 + 24).unwrap();
+        assert_eq!(u32_at(&img, symtab + 44).unwrap(), 3);
+        assert_eq!(u64_at(&img, symtab + 32).unwrap(), 5 * 24);
+        for (row, offset) in [(start + 24, 1), (start + 48, 16 + 4)] {
+            let name = strings + u32_at(&img, row).unwrap() as u64;
+            assert!(img[name as usize..].starts_with(b"cerune_origin_n7_main_1\0"));
+            assert_eq!(img[row as usize + 4] >> 4, 0);
+            assert_eq!(u16_at(&img, row + 6).unwrap(), 1);
+            assert_eq!(u64_at(&img, row + 8).unwrap(), BASE + PAGE + offset);
+        }
+        assert_eq!(img[start as usize + 3 * 24 + 4] >> 4, 1);
+        // Program headers and all loadable bytes are identical.
+        assert_eq!(img[64..start as usize], plain[64..start as usize]);
+    }
+
+    #[test]
+    fn local_origin_cannot_supply_an_external_reference() {
+        let mut first = fixture();
+        first.symbols.push(origin(1));
+        let mut second = fixture();
+        second.symbols[1] = Symbol {
+            section: SHN_UNDEF,
+            info: 0x10,
+            ..origin(0)
+        };
+        second.relocations.push(Relocation {
+            target_section: 1,
+            offset: 0,
+            symbol: 1,
+            kind: 2,
+            addend: -4,
+        });
+        assert!(link_liseos(&[first, second])
+            .unwrap_err()
+            .contains("unresolved symbol"));
+    }
+
+    #[test]
+    fn local_origin_past_text_is_rejected() {
+        let mut obj = fixture();
+        obj.symbols.push(origin(5));
+        assert!(link_liseos(&[obj]).unwrap_err().contains("outside section"));
+    }
+
     #[test]
     fn missing_entry_is_rejected() {
         let mut obj = fixture();

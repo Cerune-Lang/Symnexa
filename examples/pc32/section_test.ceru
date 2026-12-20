@@ -9,6 +9,8 @@ fn main() -> void {
     data[at + 7] = 128u8;
     data[at + 8] = 2u8;
     data[at + 15] = 128u8;
+    data[at + 16] = 7u8;
+    data[at + 23] = 255u8;
     data[at + 24] = 3u8;
     data[at + 31] = 1u8;
     data[at + 32] = 4u8;
@@ -25,7 +27,7 @@ fn main() -> void {
     match elf::section(borrow data, 1, 1) {
         opt::Option::<elf::Section>::None {} => { print("missing"); },
         opt::Option::<elf::Section>::Some { value: row } => {
-            print([row.kind, row.flags, row.offset, row.size]);
+            print([row.kind, row.flags, row.address, row.offset, row.size]);
             print([row.link, row.info, row.alignment, row.stride]);
         },
     }
