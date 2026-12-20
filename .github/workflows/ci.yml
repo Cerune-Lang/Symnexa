@@ -65,24 +65,23 @@ jobs:
         with:
           persist-credentials: false
           path: Symnexa
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Cerune
+        id: kit
+        uses: Cerune-Lang/setup-cerune@24c96657c764d3f2a61749d9f3815464ad10cae2
         with:
-          persist-credentials: false
-          repository: Cerune-Lang/Cerune
-          ref: d1878e0710b6f2d6ca9b507ff7f7d16224e78568 # consecutive ? bindings and project test allocation limits
-          path: Cerune
+          version: '0.12.0'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build both command-line tools
-        run: |
-          cargo build --locked --manifest-path Symnexa/Cargo.toml
-          cargo build --locked --manifest-path Cerune/Cargo.toml --bin cerune
+      - name: Build Symnexa
+        run: cargo build --locked --manifest-path Symnexa/Cargo.toml
       - name: Check the Cerune project and PC32 fields on four routes
         working-directory: Symnexa
         run: |
-          ../Cerune/target/debug/cerune project check --manifest Cerune.toml --allow-read .
-          ../Cerune/target/debug/cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
+          cerune project check --manifest Cerune.toml --allow-read .
+          cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
       - name: Compare the entry and relocated text
+        env:
+          CERUNE_BIN: ${{ steps.kit.outputs.cerune }}
         run: |
           python3 Symnexa/examples/pc32/compare.py \
-            --cerune Cerune/target/debug/cerune \
+            --cerune "$CERUNE_BIN" \
             --symnexa Symnexa/target/debug/symnexa
