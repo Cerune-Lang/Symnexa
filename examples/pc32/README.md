@@ -64,6 +64,12 @@ target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --m
 
 [検証に使った入力](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) は出自の名前が841,745件、位置が412,791か所です。読取りは実行用セクション1個と、そこを指す RELA 表が最大1個の入力に対応します。集計時は表の中に複数の行があっても元のバイト列を保ちます。リンクの例は従来どおり1件を適用します。
 
+### リンク後の同じ位置を調べる
+
+Symnexa が生成した実行ファイルも、読取り用ディレクトリに `input.o` という名前で置いて `origins` に渡せます。`ET_REL` のシンボル値は入力セクション内の位置です。`ET_EXEC` では仮想アドレスから `.text` の開始アドレスを引きます。複数の入力をリンクした場合は、[配置による移動量](../../docs/design/linking.ja.md) を加えた位置を指定します。
+
+[比較試験](compare.py) では `input.S` に2つの名前を付けます。リンク前は `1`、リンク後は `0xffffffff80001001` を指し、どちらも `-- 1` で2件を読めます。読取りでは再配置が0件の表も扱えます。`apply` の入力は引き続き再配置が1件の `ET_REL` です。
+
 ## オブジェクトのバイト列を読む
 
 [CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568) を用意してください。

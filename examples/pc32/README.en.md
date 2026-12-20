@@ -64,6 +64,12 @@ target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --m
 
 [The measured input](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) has 841,745 origin names at 412,791 positions. The reader accepts one executable section and at most one RELA table targeting that section. Inspection keeps the original bytes intact even with many rows in the table. The linking examples still apply a single relocation.
 
+### Inspect a position after linking
+
+Place a Symnexa executable in the read directory as `input.o` and run the same `origins` command. An `ET_REL` symbol value is an offset in the input section. For `ET_EXEC`, the reader subtracts the start of `.text` from the virtual address. For multiple inputs, include the [placement offset](../../docs/design/linking.en.md) in the requested position.
+
+The [comparison](compare.py) adds two names to `input.S`. They point to `1` before linking and `0xffffffff80001001` afterwards. Both lookups use `-- 1` and return the same two labels. The reader accepts a relocation table with zero entries. The `apply` example still expects an `ET_REL` file with a single relocation.
+
 ## Reading object bytes
 
 Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568).

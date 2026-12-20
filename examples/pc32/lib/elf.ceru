@@ -10,7 +10,7 @@ pub fn fits(offset: u64, size: u64, end: u64) -> bool {
 }
 
 pub type Section {
-    kind: u64, flags: u64, offset: u64, size: u64, link: u64, info: u64, alignment: u64, stride: u64
+    kind: u64, flags: u64, address: u64, offset: u64, size: u64, link: u64, info: u64, alignment: u64, stride: u64
 }
 
 pub fn section(borrow data: [u8], table: u64, index: u64) -> opt::Option<Section> {
@@ -19,6 +19,7 @@ pub fn section(borrow data: [u8], table: u64, index: u64) -> opt::Option<Section
     at: i64 = i64(table + index * 64);
     kind: u64 = scan::read_le(borrow data, at + 4, 4)?;
     flags: u64 = scan::read_le(borrow data, at + 8, 8)?;
+    address: u64 = scan::read_le(borrow data, at + 16, 8)?;
     offset: u64 = scan::read_le(borrow data, at + 24, 8)?;
     size: u64 = scan::read_le(borrow data, at + 32, 8)?;
     link: u64 = scan::read_le(borrow data, at + 40, 4)?;
@@ -26,7 +27,7 @@ pub fn section(borrow data: [u8], table: u64, index: u64) -> opt::Option<Section
     alignment: u64 = scan::read_le(borrow data, at + 48, 8)?;
     stride: u64 = scan::read_le(borrow data, at + 56, 8)?;
     return opt::Option::<Section>::Some { value: Section {
-        kind: kind, flags: flags, offset: offset, size: size, link: link, info: info,
+        kind: kind, flags: flags, address: address, offset: offset, size: size, link: link, info: info,
         alignment: alignment, stride: stride
     } };
 }
@@ -70,7 +71,7 @@ pub fn signed64(bits: u64) -> i64 {
 }
 
 pub type Object {
-    table: u64, count: u64, text_index: u64, text: Section,
+    table: u64, count: u64, text_index: u64, text: Section, text_base: u64,
     has_rela: bool, rela: Section, sym: Section, names: Section
 }
 pub enum Inspection { Valid { object: Object }, Invalid { reason: string } }
@@ -126,7 +127,7 @@ fn check_section_names(borrow data: [u8], table: u64, count: u64) -> string {
 
 // Linking examples apply one PC32 field. Reading names only needs the tables.
 pub fn inspect(borrow data: [u8]) -> Inspection {
-    result: = inspect_tables(borrow data);
+    result: = read_tables(borrow data, false);
     Inspection::Valid { object: obj } = result else { return result; };
     if obj.has_rela && obj.rela.size != 24 {
         return Inspection::Invalid { reason: "expected one relocation into text" };
@@ -135,11 +136,19 @@ pub fn inspect(borrow data: [u8]) -> Inspection {
 }
 
 pub fn inspect_tables(borrow data: [u8]) -> Inspection {
+    return read_tables(borrow data, true);
+}
+
+fn read_tables(borrow data: [u8], allow_image: bool) -> Inspection {
     end: u64 = u64(array_len(data));
     magic: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
+    kind: = scan::read_le(borrow data, 16, 2);
+    image_file: = kind == opt::Option::<u64>::Some { value: 2 };
     if end < 64 || !scan::starts_with(borrow data, borrow magic)
-        || data[4] != 2 || data[5] != 1 || scan::read_le(borrow data, 16, 2) != opt::Option::<u64>::Some { value: 1 }
+        || data[4] != 2 || data[5] != 1
+        || (kind != opt::Option::<u64>::Some { value: 1 } && !(allow_image && image_file))
         || scan::read_le(borrow data, 18, 2) != opt::Option::<u64>::Some { value: 62 } {
+        if allow_image { return Inspection::Invalid { reason: "expected x86-64 little-endian ET_REL or ET_EXEC" }; }
         return Inspection::Invalid { reason: "expected x86-64 little-endian ET_REL" };
     }
     opt::Option::<u64>::Some { value: table } = scan::read_le(borrow data, 40, 8) else {
@@ -152,10 +161,10 @@ pub fn inspect_tables(borrow data: [u8]) -> Inspection {
         || scan::read_le(borrow data, 58, 2) != opt::Option::<u64>::Some { value: 64 } {
         return Inspection::Invalid { reason: "invalid section table" };
     }
-    return inspect_sections(borrow data, table, count);
+    return inspect_sections(borrow data, table, count, image_file);
 }
 
-fn inspect_sections(borrow data: [u8], table: u64, count: u64) -> Inspection {
+fn inspect_sections(borrow data: [u8], table: u64, count: u64, image_file: bool) -> Inspection {
     end: u64 = u64(array_len(data));
     mut text_index: u64 = 0;
     mut sym_index: u64 = 0;
@@ -191,7 +200,7 @@ fn inspect_sections(borrow data: [u8], table: u64, count: u64) -> Inspection {
     else if sym_count != 1 { return Inspection::Invalid { reason: "expected one symbol table" }; }
     if !fits(text.offset, text.size, end) { return Inspection::Invalid { reason: "invalid text section" }; }
     if rela_index != 0 && (rela.info != text_index || rela.link >= count
-        || rela.stride != 24 || rela.size == 0 || rela.size % 24 != 0 || !fits(rela.offset, rela.size, end)) {
+        || rela.stride != 24 || rela.size % 24 != 0 || !fits(rela.offset, rela.size, end)) {
         return Inspection::Invalid { reason: "invalid RELA table for text" };
     }
     opt::Option::<Section>::Some { value: sym } = section(borrow data, table, sym_index) else {
@@ -209,7 +218,15 @@ fn inspect_sections(borrow data: [u8], table: u64, count: u64) -> Inspection {
     section_error: = check_section_names(borrow data, table, count);
     if section_error != "" { return Inspection::Invalid { reason: section_error }; }
 
-    return Inspection::Valid { object: Object { table: table, count: count, text_index: text_index,
+    // ET_REL values count from the start of the section. ET_EXEC values are virtual addresses.
+    mut base: u64 = 0;
+    if image_file {
+        base = text.address;
+        if text.size > 18446744073709551615u64 - base {
+            return Inspection::Invalid { reason: "text address overflow" };
+        }
+    }
+    return Inspection::Valid { object: Object { table: table, count: count, text_index: text_index, text_base: base,
         text: text, has_rela: rela_index != 0, rela: rela, sym: sym, names: names } };
 }
 
