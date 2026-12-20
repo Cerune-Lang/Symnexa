@@ -92,6 +92,61 @@ def compare(args, root, case, objects, program, symbol, main_offset, field, disp
               f"text_size={len(text)} patch={patch}")
 
 
+def check_plt32(args, folder):
+    """Compare both orders of a tail jump and a provider with an empty RELA table."""
+
+    def rela(blob):
+        table = struct.unpack_from("<Q", blob, 40)[0]
+        count = struct.unpack_from("<H", blob, 60)[0]
+        row, = (at for at in range(table, table + 64 * count, 64)
+                if struct.unpack_from("<I", blob, at + 4)[0] == 4)
+        return row
+
+    if folder is not None:
+        caller, provider = [(folder / name).read_bytes() for name in ("first.o", "second.o")]
+    else:
+        def obj(source):
+            return subprocess.check_output(
+                [args.clang, "--target=x86_64-unknown-linux-gnu", "-c", "-x", "assembler", "-", "-o", "-"],
+                input=b".text\n.balign 16\n" + source)
+
+        caller = obj(b".globl main\nmain:\n jmp ribune_answer\n")
+        # Clang omits an empty table. Request a row and set the table size
+        # to zero, retaining its link, target section, offset and stride.
+        provider = bytearray(obj(b".globl ribune_answer\nribune_answer:\n"
+                                 b" movabsq $37, %rax\n jmp 1f\n movabsq $1, %rax\n1: retq\n"
+                                 b".reloc ribune_answer, R_X86_64_PC32, ribune_answer-4\n"))
+        struct.pack_into("<Q", provider, rela(provider) + 32, 0)
+
+    offset, size = struct.unpack_from("<QQ", caller, rela(caller) + 24)
+    if size != 24 or struct.unpack_from("<I", caller, offset + 8)[0] != 4:
+        raise RuntimeError("expected one PLT32 relocation in the caller")
+    if struct.unpack_from("<Q", provider, rela(provider) + 32)[0] != 0:
+        raise RuntimeError("expected an empty RELA table in the definition")
+
+    def pair(case, inputs, entry=0, field=1, displacement=11, errors=None):
+        with tempfile.TemporaryDirectory(prefix="symnexa-plt32-") as tmp:
+            root = Path(tmp)
+            paths = [root / "first.o", root / "second.o"]
+            for path, blob in zip(paths, inputs):
+                path.write_bytes(blob)
+            compare(args, root, case, paths, "pair.ceru", "ribune_answer", entry, field, displacement, errors)
+
+    pair("plt32", [caller, provider])
+    pair("plt32-reversed", [provider, caller], 32, 33, -37)
+    broken = bytearray(provider)
+    struct.pack_into("<Q", broken, rela(provider) + 56, 0)
+    pair("empty-bad-stride", [caller, broken],
+         errors=("invalid RELA entries", "invalid RELA table for text"))
+    unsupported = bytearray(caller)
+    struct.pack_into("<I", unsupported, offset + 8, 3)
+    pair("unsupported-kind", [unsupported, provider],
+         errors=("unsupported x86-64 relocation type 3", "expected R_X86_64_PC32 or R_X86_64_PLT32"))
+    count_error = "expected one relocation across two objects"
+    pair("two-references", [caller, caller], errors=("duplicate global symbol: main", count_error))
+    pair("no-reference", [provider, provider], errors=("duplicate global symbol: ribune_answer", count_error))
+
+
 def check_names(args):
     """Change only the name bytes, keeping every ELF offset intact."""
     bad = "invalid UTF-8 in ELF string table"
@@ -479,7 +534,9 @@ def main():
     parser.add_argument("--clang", default="clang")
     parser.add_argument("--objcopy", default="objcopy")
     parser.add_argument("--nm", default="nm")
+    parser.add_argument("--sashimi-objects", type=Path, help="directory with Sashimi first.o and second.o")
     args = parser.parse_args()
+    check_plt32(args, args.sashimi_objects)
     check_origins(args)
     check_names(args)
     check_string_table(args)

@@ -164,6 +164,19 @@ cerune run examples/pc32/pair.ceru --file-root pair-input
 
 Each input has one executable section containing the definitions used by the example. The pair has one relocation in total. Each input and the merged code are limited to 64 KiB. Both `GLOBAL` and `WEAK` definitions participate in name resolution. As in Rust, duplicate public definitions stop the example before it saves the code. For an unresolved or duplicate symbol it prints the reason and the bytes of the name. The comparison exercises reversed order, a renamed reference, a weak definition, a name with a different suffix, a local-only definition, and a duplicate public name.
 
+### Jump to an external function
+
+The two-object example accepts `R_X86_64_PC32` and `R_X86_64_PLT32`. The latter appears on jumps to external functions. Since the other object supplies the definition here, the static linker can branch directly to it. The provider can omit its relocation table or supply a table with zero rows. Even an empty table must have a valid target section and row size.
+
+Consider a five-byte jump from `main` to `ribune_answer`. With both pieces of code aligned to 16 bytes, the two orders give these displacements.
+
+| First definition | Next instruction | Function offset | Displacement |
+| --- | ---: | ---: | ---: |
+| `main` | 5 | 16 | 11 |
+| `ribune_answer` | 37 | 0 | −37 |
+
+The [comparison](compare.py) builds this example with Clang. To use the files from the `object-pair` application in [Sashimi #24](https://github.com/Cerune-Lang/Sashimi/pull/24), add `--sashimi-objects <directory containing first.o and second.o>` to the comparison command below. The test copies its inputs to a temporary directory and compares the entry point, the four patched bytes and the executable segment across Rust, HIR, MIR, SSA and VM.
+
 ## Save an ELF with an entry point and a load address
 
 With the same `first.o` and `second.o`, run [pair_exec.ceru](pair_exec.ceru) to create `pair-input/pair.elf`.

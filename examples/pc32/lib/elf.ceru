@@ -125,9 +125,14 @@ fn check_section_names(borrow data: [u8], table: u64, count: u64) -> string {
     return check_names(borrow data, table, count, 64, names, "invalid section name");
 }
 
-// Linking examples apply one PC32 field. Reading names only needs the tables.
+// A member of a pair may supply only definitions, with an empty RELA table.
+pub fn inspect_relocatable(borrow data: [u8]) -> Inspection {
+    return read_tables(borrow data, false);
+}
+
+// The single-object example still requires one relocation when RELA is present.
 pub fn inspect(borrow data: [u8]) -> Inspection {
-    result: = read_tables(borrow data, false);
+    result: = inspect_relocatable(borrow data);
     Inspection::Valid { object: obj } = result else { return result; };
     if obj.has_rela && obj.rela.size != 24 {
         return Inspection::Invalid { reason: "expected one relocation into text" };
