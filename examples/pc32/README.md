@@ -27,6 +27,43 @@ cerune project plan pair-exec --manifest Cerune.toml
 cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions-sha256 <SHA-256> --file-root pair-input
 ```
 
+## 同じ位置を指す名前を調べる
+
+[origins](origins.ceru) は Cerune が生成した x86-64 の ELF64 Object を読み、ソースと MIR の命令が機械語のどこに対応するかを調べます。Symnexa のルートで次の例を試せます。空の `target/inspect` ディレクトリを作り、`project plan` で読取り対象が `input.o` だけであることを確認します。
+
+```sh
+mkdir -p target/inspect
+printf 'print(7 * 8);\n' > target/inspect/value.ceru
+cerune emit-obj target/inspect/value.ceru --target x86_64-unknown-linux-gnu --annotate-origins -o target/inspect/input.o
+cerune project plan origins --manifest Cerune.toml
+cerune project run origins --manifest Cerune.toml --allow-read . --permissions-sha256 <SHA-256> --file-root target/inspect
+```
+
+`<SHA-256>` には計画に表示された `permissions-sha256` を入れます。最後のコマンドに `-- 3264` のように `.text` の先頭からのバイト数を十進数で追加すると、その位置の名前をシンボル表の順に表示します。位置はコンパイラの版や入力で変わります。次は [Cerune a3860d60](https://github.com/Cerune-Lang/Cerune/tree/a3860d60edfd74d2aa16657e3ec248f61acf3fac) での例です。
+
+```text
+cerune_origin_mir_main_bb0_block_lir1
+cerune_origin_mir_main_bb0_i0_lir2
+cerune_origin_n2_main_2
+```
+
+この位置では、MIR のブロック 0 とその命令 0、ソースのノード 2 をたどれます。集計ではこの3行を1か所と数えます。
+
+| 項目 | 数え方 |
+| --- | --- |
+| `symbols`, `name_bytes` | 先頭の空の行を除いたシンボル数と、各行の名前の合計バイト数。終端の NUL は除外 |
+| `source`, `mir`, `origin_bytes` | 実行用セクションに定義された `cerune_origin_n` ＋数字と `cerune_origin_mir_` で始まる名前の件数と合計バイト数 |
+| `positions`, `shared`, `max_at_one` | 出自の名前がある位置の数、うち複数の名前がある位置の数、1か所の最大件数 |
+
+既定の入力上限は 65,536 バイトです。大きな入力には実行時の引数に `--max-bytes 67108864` を付けます。読取りの予約と位置の集計に配列を使うため、ビルド時に配列に使えるバイト数も指定します。次は Windows で [Ribuné](https://github.com/Cerune-Lang/Ribune/tree/b258ae564fb0adac251e67657d7b87f054b0d3e7) の Linux 向け Object を `target/inspect/input.o` として読む例です。
+
+```sh
+cerune project build native origins --manifest Cerune.toml --allow-read . --target x86_64-pc-windows-msvc --linker <clang> -o target/origins --array-heap-limit 1073741824
+target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --max-bytes 67108864
+```
+
+[検証に使った入力](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) は出自の名前が841,745件、位置が412,791か所です。読取りは実行用セクション1個と、そこを指す RELA 表が最大1個の入力に対応します。集計時は表の中に複数の行があっても元のバイト列を保ちます。リンクの例は従来どおり1件を適用します。
+
 ## オブジェクトのバイト列を読む
 
 [CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568) を用意してください。

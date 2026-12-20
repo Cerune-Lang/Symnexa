@@ -31,6 +31,7 @@ cargo run -- link --liseos -o liseos.elf kernel.o
 
 ## 資料
 
+- [同じ機械語位置を指すソースと MIR の名前を Cerune で調べる](examples/pc32/README.md#同じ位置を指す名前を調べる)
 - [Ceruneで再配置を1件適用し、Rust版と照合する例](examples/pc32/README.md)
 
 - [ドキュメント一覧](docs/README.md)

@@ -124,7 +124,17 @@ fn check_section_names(borrow data: [u8], table: u64, count: u64) -> string {
     return check_names(borrow data, table, count, 64, names, "invalid section name");
 }
 
+// Linking examples apply one PC32 field. Reading names only needs the tables.
 pub fn inspect(borrow data: [u8]) -> Inspection {
+    result: = inspect_tables(borrow data);
+    Inspection::Valid { object: obj } = result else { return result; };
+    if obj.has_rela && obj.rela.size != 24 {
+        return Inspection::Invalid { reason: "expected one relocation into text" };
+    }
+    return result;
+}
+
+pub fn inspect_tables(borrow data: [u8]) -> Inspection {
     end: u64 = u64(array_len(data));
     magic: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
     if end < 64 || !scan::starts_with(borrow data, borrow magic)
@@ -179,9 +189,10 @@ fn inspect_sections(borrow data: [u8], table: u64, count: u64) -> Inspection {
     };
     if rela_index != 0 { sym_index = rela.link; }
     else if sym_count != 1 { return Inspection::Invalid { reason: "expected one symbol table" }; }
-    if !fits(text.offset, text.size, end) || (rela_index != 0 && (rela.info != text_index || rela.link >= count
-        || rela.stride != 24 || rela.size != 24 || !fits(rela.offset, rela.size, end))) {
-        return Inspection::Invalid { reason: "expected one relocation into text" };
+    if !fits(text.offset, text.size, end) { return Inspection::Invalid { reason: "invalid text section" }; }
+    if rela_index != 0 && (rela.info != text_index || rela.link >= count
+        || rela.stride != 24 || rela.size == 0 || rela.size % 24 != 0 || !fits(rela.offset, rela.size, end)) {
+        return Inspection::Invalid { reason: "invalid RELA table for text" };
     }
     opt::Option::<Section>::Some { value: sym } = section(borrow data, table, sym_index) else {
         return Inspection::Invalid { reason: "invalid section table" };

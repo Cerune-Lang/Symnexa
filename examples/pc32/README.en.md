@@ -27,6 +27,43 @@ Once you have assembled the two objects in `pair-input` as shown below, replace 
 cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions-sha256 <SHA-256> --file-root pair-input
 ```
 
+## Inspect names at the same offset
+
+[origins](origins.ceru) reads an x86-64 ELF64 object from Cerune and locates the source and MIR labels in the machine code. From the Symnexa root, create a fresh directory. Check that `project plan` lists only read access to `input.o`.
+
+```sh
+mkdir -p target/inspect
+printf 'print(7 * 8);\n' > target/inspect/value.ceru
+cerune emit-obj target/inspect/value.ceru --target x86_64-unknown-linux-gnu --annotate-origins -o target/inspect/input.o
+cerune project plan origins --manifest Cerune.toml
+cerune project run origins --manifest Cerune.toml --allow-read . --permissions-sha256 <SHA-256> --file-root target/inspect
+```
+
+Replace `<SHA-256>` with the displayed `permissions-sha256`. Append a decimal offset from the start of `.text`, such as `-- 3264`, to list the matching labels in symbol table order. Offsets vary by compiler revision and input. With [Cerune a3860d60](https://github.com/Cerune-Lang/Cerune/tree/a3860d60edfd74d2aa16657e3ec248f61acf3fac) the example gives these three names.
+
+```text
+cerune_origin_mir_main_bb0_block_lir1
+cerune_origin_mir_main_bb0_i0_lir2
+cerune_origin_n2_main_2
+```
+
+This single position traces back to MIR block 0, its instruction 0 and source node 2.
+
+| Fields | What they count |
+| --- | --- |
+| `symbols`, `name_bytes` | Symbol rows after the null entry and the sum of the name lengths in bytes, excluding each terminating NUL |
+| `source`, `mir`, `origin_bytes` | Counts and combined length of names defined in executable code starting with `cerune_origin_n` followed by a digit or with `cerune_origin_mir_` |
+| `positions`, `shared`, `max_at_one` | Distinct positions with origin names, positions with multiple names and the largest number at one position |
+
+The input limit defaults to 65,536 bytes. Larger inputs accept up to `--max-bytes 67108864`. Both the read reservation and the per-position counts use array storage. Set the array budget when building the application. This example runs on Windows and reads a Linux object for [Ribuné](https://github.com/Cerune-Lang/Ribune/tree/b258ae564fb0adac251e67657d7b87f054b0d3e7) placed at `target/inspect/input.o`.
+
+```sh
+cerune project build native origins --manifest Cerune.toml --allow-read . --target x86_64-pc-windows-msvc --linker <clang> -o target/origins --array-heap-limit 1073741824
+target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --max-bytes 67108864
+```
+
+[The measured input](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) has 841,745 origin names at 412,791 positions. The reader accepts one executable section and at most one RELA table targeting that section. Inspection keeps the original bytes intact even with many rows in the table. The linking examples still apply a single relocation.
+
 ## Reading object bytes
 
 Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568).

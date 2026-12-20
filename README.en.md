@@ -31,6 +31,7 @@ cargo run -- link --liseos -o liseos.elf kernel.o
 
 ## Documentation
 
+- [Use Cerune to inspect source and MIR names at the same offset](examples/pc32/README.en.md#inspect-names-at-the-same-offset)
 - [Apply one relocation in Cerune and compare it with the Rust linker](examples/pc32/README.en.md)
 
 - [Documentation index](docs/README.md)
