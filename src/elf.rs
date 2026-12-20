@@ -50,17 +50,48 @@ pub struct ElfObject {
     pub relocations: Vec<Relocation>,
 }
 
-#[derive(Clone)]
-struct Header {
-    name: u32,
-    ty: u32,
-    flags: u64,
-    offset: u64,
-    size: u64,
-    link: usize,
-    info: usize,
-    align: u64,
-    entsize: u64,
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct SectionHeader {
+    pub name: u32,
+    pub ty: u32,
+    pub flags: u64,
+    pub addr: u64,
+    pub offset: u64,
+    pub size: u64,
+    pub link: u32,
+    pub info: u32,
+    pub align: u64,
+    pub entsize: u64,
+}
+
+impl SectionHeader {
+    fn read(row: &[u8]) -> Result<Self, String> {
+        Ok(Self {
+            name: u32_at(row, 0)?,
+            ty: u32_at(row, 4)?,
+            flags: u64_at(row, 8)?,
+            addr: u64_at(row, 16)?,
+            offset: u64_at(row, 24)?,
+            size: u64_at(row, 32)?,
+            link: u32_at(row, 40)?,
+            info: u32_at(row, 44)?,
+            align: u64_at(row, 48)?,
+            entsize: u64_at(row, 56)?,
+        })
+    }
+
+    pub(crate) fn append_to(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.name.to_le_bytes());
+        out.extend_from_slice(&self.ty.to_le_bytes());
+        out.extend_from_slice(&self.flags.to_le_bytes());
+        out.extend_from_slice(&self.addr.to_le_bytes());
+        out.extend_from_slice(&self.offset.to_le_bytes());
+        out.extend_from_slice(&self.size.to_le_bytes());
+        out.extend_from_slice(&self.link.to_le_bytes());
+        out.extend_from_slice(&self.info.to_le_bytes());
+        out.extend_from_slice(&self.align.to_le_bytes());
+        out.extend_from_slice(&self.entsize.to_le_bytes());
+    }
 }
 
 pub fn range(data: &[u8], offset: u64, len: u64) -> Result<&[u8], String> {
@@ -128,17 +159,7 @@ impl ElfObject {
         let mut headers = Vec::with_capacity(shnum);
         for i in 0..shnum {
             let p = shoff + i as u64 * shentsize;
-            headers.push(Header {
-                name: u32_at(bytes, p)?,
-                ty: u32_at(bytes, p + 4)?,
-                flags: u64_at(bytes, p + 8)?,
-                offset: u64_at(bytes, p + 24)?,
-                size: u64_at(bytes, p + 32)?,
-                link: u32_at(bytes, p + 40)? as usize,
-                info: u32_at(bytes, p + 44)? as usize,
-                align: u64_at(bytes, p + 48)?,
-                entsize: u64_at(bytes, p + 56)?,
-            });
+            headers.push(SectionHeader::read(range(bytes, p, 64)?)?);
         }
         if headers[shstrndx].ty != SHT_STRTAB {
             return Err("invalid section name table".into());
@@ -176,14 +197,15 @@ impl ElfObject {
         }
         let tab_index = symtabs[0];
         let tab = &headers[tab_index];
-        if tab.link >= shnum
-            || headers[tab.link].ty != SHT_STRTAB
+        let str_index = tab.link as usize;
+        if str_index >= shnum
+            || headers[str_index].ty != SHT_STRTAB
             || tab.entsize < 24
             || tab.size % tab.entsize != 0
         {
             return Err("invalid SYMTAB metadata".into());
         }
-        let strings = &sections[tab.link].data;
+        let strings = &sections[str_index].data;
         let mut symbols = Vec::new();
         for i in 0..tab.size / tab.entsize {
             let p = i * tab.entsize;
@@ -202,11 +224,12 @@ impl ElfObject {
             if h.ty != SHT_RELA && h.ty != SHT_REL {
                 continue;
             }
-            if h.info >= shnum || h.link != tab_index {
+            let target_section = h.info as usize;
+            if target_section >= shnum || h.link as usize != tab_index {
                 return Err("relocation section has invalid target or symbol table".into());
             }
             if h.ty == SHT_REL {
-                if sections[h.info].flags & SHF_ALLOC != 0 {
+                if sections[target_section].flags & SHF_ALLOC != 0 {
                     return Err("SHT_REL relocations are not supported".into());
                 }
                 continue;
@@ -223,7 +246,7 @@ impl ElfObject {
                     return Err("relocation references invalid symbol".into());
                 }
                 relocations.push(Relocation {
-                    target_section: h.info,
+                    target_section,
                     offset: u64_at(b, p)?,
                     symbol: sym,
                     kind: info as u32,
@@ -243,6 +266,20 @@ impl ElfObject {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn section_header_keeps_every_field_in_file_order() {
+        let row: Vec<u8> = (0..64).collect();
+        let header = SectionHeader::read(&row).unwrap();
+        assert_eq!(header.addr, 0x1716_1514_1312_1110);
+        assert_eq!(header.link, 0x2b2a_2928);
+        assert_eq!(header.info, 0x2f2e_2d2c);
+        let mut out = vec![0xff];
+        header.append_to(&mut out);
+        assert_eq!(out[0], 0xff);
+        assert_eq!(out[1..], row);
+        assert!(SectionHeader::read(&row[..63]).is_err());
+    }
+
     #[test]
     fn reject_wrong_format() {
         assert!(ElfObject::parse("broken", b"hello").is_err());

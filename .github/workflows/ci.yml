@@ -5,16 +5,21 @@ on:
     branches: [main, "feat/**"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test-and-liseos:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           path: Symnexa
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           repository: Cerune-Lang/LiseOS
           path: LiseOS
       - uses: dtolnay/rust-toolchain@stable
@@ -23,9 +28,9 @@ jobs:
       - name: Unit tests
         working-directory: Symnexa
         run: |
-          cargo fmt --all
-          cargo clippy --all-targets
-          cargo test
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - name: Install boot tools
         run: |
           sudo apt-get update
@@ -35,14 +40,14 @@ jobs:
         run: bash scripts/build.sh
       - name: Link with Symnexa
         run: |
-          cargo run --manifest-path Symnexa/Cargo.toml -- link --liseos -o LiseOS/build/liseos.elf LiseOS/build/kernel.o
+          cargo run --locked --manifest-path Symnexa/Cargo.toml -- link --liseos -o LiseOS/build/liseos.elf LiseOS/build/kernel.o
           python3 LiseOS/scripts/audit_elf.py --kernel LiseOS/build/liseos.elf
       - name: Build Symnexa boot ISO and verify QEMU entry
         working-directory: LiseOS
         run: bash ../Symnexa/scripts/liseos-smoke.sh
       - name: Upload boot evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: liseos-boot
           path: |
@@ -56,18 +61,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           path: Symnexa
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           repository: Cerune-Lang/Cerune
           ref: d1878e0710b6f2d6ca9b507ff7f7d16224e78568 # consecutive ? bindings and project test allocation limits
           path: Cerune
       - uses: dtolnay/rust-toolchain@stable
       - name: Build both command-line tools
         run: |
-          cargo build --manifest-path Symnexa/Cargo.toml
+          cargo build --locked --manifest-path Symnexa/Cargo.toml
           cargo build --locked --manifest-path Cerune/Cargo.toml --bin cerune
       - name: Check the Cerune project and PC32 fields on four routes
         working-directory: Symnexa

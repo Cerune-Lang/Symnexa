@@ -29,6 +29,12 @@ File format and target ABI are separate concerns. COFF input can be investigated
 
 The Rust implementation handles `R_X86_64_64`, `R_X86_64_PC32`, `R_X86_64_PLT32`, `R_X86_64_32`, and `R_X86_64_32S`, and rejects unsupported types.
 
+### Checking ELF64 section headers
+
+[SectionHeader](../../src/elf.rs) reads and writes the ten fields of each 64-byte row in file order. In the `.symtab` header, `link` at offset 40 selects the string table for names. The `info` field at offset 44 identifies the first non-local symbol.
+
+[The linker](../../src/link.rs) sets the fields by name. The Rust test reads a row containing the byte values 0 through 63, then writes it back and checks every byte. The [Cerune test](../../examples/pc32/section_test.ceru) reads `link` and `info` at the same offsets and checks their high bytes.
+
 ## Segment placement
 
 The current LiseOS linker script marks `.text` read/execute, `.rodata` read-only, and `.data` read/write. Limine request data belongs in a data segment.

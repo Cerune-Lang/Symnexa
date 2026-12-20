@@ -2,7 +2,8 @@
 use std::collections::HashMap;
 
 use crate::elf::{
-    ElfObject, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHN_ABS, SHN_UNDEF, SHT_NOBITS, SHT_PROGBITS,
+    ElfObject, SectionHeader, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHN_ABS, SHN_UNDEF, SHT_NOBITS,
+    SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB,
 };
 
 const BASE: u64 = 0xffff_ffff_8000_0000;
@@ -341,32 +342,6 @@ fn relocate(
     }
     Ok(())
 }
-fn section_header(
-    out: &mut Vec<u8>,
-    name: u32,
-    ty: u32,
-    flags: u64,
-    addr: u64,
-    off: u64,
-    size: u64,
-    link: u32,
-    info: u32,
-    align: u64,
-    entsize: u64,
-) {
-    let start = out.len();
-    out.resize(start + 64, 0);
-    put32(out, start, name);
-    put32(out, start + 4, ty);
-    put64(out, start + 8, flags);
-    put64(out, start + 16, addr);
-    put64(out, start + 24, off);
-    put64(out, start + 32, size);
-    put32(out, start + 40, link);
-    put32(out, start + 44, info);
-    put64(out, start + 48, align);
-    put64(out, start + 56, entsize);
-}
 fn phdr(out: &mut [u8], index: usize, flags: u32, off: u64, va: u64, filesz: u64, memsz: u64) {
     let p = 64 + index * 56;
     put32(out, p, 1); // PT_LOAD
@@ -549,111 +524,89 @@ pub fn link_liseos(objects: &[ElfObject]) -> Result<Vec<u8>, String> {
     out.extend_from_slice(&shstrings);
     let shoff = align_up(out.len() as u64, 8)?;
     out.resize(shoff as usize, 0);
-    section_header(&mut out, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    section_header(
-        &mut out,
-        shnames[0],
-        1,
-        6,
-        l.text_va,
-        l.text_off,
-        p.text.bytes.len() as u64,
-        0,
-        0,
-        PAGE,
-        0,
-    );
-    section_header(
-        &mut out,
-        shnames[1],
-        1,
-        2,
-        l.rodata_va,
-        l.rodata_off,
-        p.rodata.bytes.len() as u64,
-        0,
-        0,
-        PAGE,
-        0,
-    );
-    section_header(
-        &mut out,
-        shnames[2],
-        1,
-        3,
-        l.requests_va,
-        l.requests_off,
-        72,
-        0,
-        0,
-        PAGE,
-        0,
-    );
-    section_header(
-        &mut out,
-        shnames[3],
-        1,
-        3,
-        l.data_va,
-        l.data_off,
-        p.data.bytes.len() as u64,
-        0,
-        0,
-        PAGE,
-        0,
-    );
-    section_header(
-        &mut out,
-        shnames[4],
-        8,
-        3,
-        l.bss_va,
-        l.bss_off,
-        p.bss.memory_size,
-        0,
-        0,
-        PAGE,
-        0,
-    );
-    section_header(
-        &mut out,
-        shnames[5],
-        2,
-        0,
-        0,
-        symoff,
-        symbols.len() as u64,
-        7,
-        1,
-        8,
-        24,
-    );
-    section_header(
-        &mut out,
-        shnames[6],
-        3,
-        0,
-        0,
-        stroff,
-        strings.len() as u64,
-        0,
-        0,
-        1,
-        0,
-    );
-    section_header(
-        &mut out,
-        shnames[7],
-        3,
-        0,
-        0,
-        shstroff,
-        shstrings.len() as u64,
-        0,
-        0,
-        1,
-        0,
-    );
+    let headers = [
+        SectionHeader::default(),
+        SectionHeader {
+            name: shnames[0],
+            ty: SHT_PROGBITS,
+            flags: SHF_ALLOC | SHF_EXECINSTR,
+            addr: l.text_va,
+            offset: l.text_off,
+            size: p.text.bytes.len() as u64,
+            align: PAGE,
+            ..Default::default()
+        },
+        SectionHeader {
+            name: shnames[1],
+            ty: SHT_PROGBITS,
+            flags: SHF_ALLOC,
+            addr: l.rodata_va,
+            offset: l.rodata_off,
+            size: p.rodata.bytes.len() as u64,
+            align: PAGE,
+            ..Default::default()
+        },
+        SectionHeader {
+            name: shnames[2],
+            ty: SHT_PROGBITS,
+            flags: SHF_ALLOC | SHF_WRITE,
+            addr: l.requests_va,
+            offset: l.requests_off,
+            size: LIMINE_REQUESTS.len() as u64 * 8,
+            align: PAGE,
+            ..Default::default()
+        },
+        SectionHeader {
+            name: shnames[3],
+            ty: SHT_PROGBITS,
+            flags: SHF_ALLOC | SHF_WRITE,
+            addr: l.data_va,
+            offset: l.data_off,
+            size: p.data.bytes.len() as u64,
+            align: PAGE,
+            ..Default::default()
+        },
+        SectionHeader {
+            name: shnames[4],
+            ty: SHT_NOBITS,
+            flags: SHF_ALLOC | SHF_WRITE,
+            addr: l.bss_va,
+            offset: l.bss_off,
+            size: p.bss.memory_size,
+            align: PAGE,
+            ..Default::default()
+        },
+        SectionHeader {
+            name: shnames[5],
+            ty: SHT_SYMTAB,
+            offset: symoff,
+            size: symbols.len() as u64,
+            link: 7, // .strtab
+            info: 1, // Index of the first non-local symbol.
+            align: 8,
+            entsize: 24,
+            ..Default::default()
+        },
+        SectionHeader {
+            name: shnames[6],
+            ty: SHT_STRTAB,
+            offset: stroff,
+            size: strings.len() as u64,
+            align: 1,
+            ..Default::default()
+        },
+        SectionHeader {
+            name: shnames[7],
+            ty: SHT_STRTAB,
+            offset: shstroff,
+            size: shstrings.len() as u64,
+            align: 1,
+            ..Default::default()
+        },
+    ];
+    for header in &headers {
+        header.append_to(&mut out);
+    }
 
     // PT_LOAD segments use disjoint pages for RX, R, and RW permissions.
     // Data PT_LOAD includes the Limine descriptors and optional data/BSS.
@@ -704,7 +657,7 @@ pub fn link_liseos(objects: &[ElfObject]) -> Result<Vec<u8>, String> {
     put16(&mut out, 54, 56);
     put16(&mut out, 56, phnum as u16);
     put16(&mut out, 58, 64);
-    put16(&mut out, 60, 9);
+    put16(&mut out, 60, headers.len() as u16);
     put16(&mut out, 62, 8);
     Ok(out)
 }
