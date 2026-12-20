@@ -94,9 +94,9 @@ Symnexa が生成した実行ファイルも、読取り用ディレクトリに
 
 ## オブジェクトのバイト列を読む
 
-[CI で使う Cerune](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568) を用意してください。
+[Cerune v0.12.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.12.0) を用意してください。
 
-[ELF の読取り](lib/elf.ceru)では、[`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/d1878e0710b6f2d6ca9b507ff7f7d16224e78568/src/standard/bytes.ceru) の `read_le(borrow data, 40, 8)` でオフセット40から8バイトを読み、セクション表の位置を求めます。8バイトそろえば `Some`、足りなければ `None` が返ります。`section` は指定した行に64バイトそろっていることを確かめ、必要な8項目をファイルに並ぶ順に読みます。各読取りの `?` は、`Some` から値を取り出し、`None` ならその場で呼出し元へ返します。変位の書込みには `encode_u32_le` を使います。
+[ELF の読取り](lib/elf.ceru)では、[`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/v0.12.0/src/standard/bytes.ceru) の `read_le(borrow data, 40, 8)` でオフセット40から8バイトを読み、セクション表の位置を求めます。8バイトそろえば `Some`、足りなければ `None` が返ります。`section` は指定した行に64バイトそろっていることを確かめ、必要な8項目をファイルに並ぶ順に読みます。各読取りの `?` は、`Some` から値を取り出し、`None` ならその場で呼出し元へ返します。変位の書込みには `encode_u32_le` を使います。
 
 [セクション表の試験](section_test.ceru)は、先頭の1バイトに続けて64バイトの行を2本置きます。2行目の8項目を上位バイトまで照合し、末尾を1バイト削ると `None` が返ることを確かめます。`[u8]` の1要素を8バイトと数えるため、[配列の割当て上限](../../Cerune.test.toml)は129 × 8 = 1,032バイトです。
 
@@ -127,7 +127,7 @@ HIR・MIR・SSA・VM で記録の有無を変え、終了コード、出力、�
 | [pair.ceru](pair.ceru) | `first.o`、`second.o` | `text.bin` |
 | [pair_exec.ceru](pair_exec.ceru) | `first.o`、`second.o` | `pair.elf` |
 
-[Cerune.toml](Cerune.toml) に3本の入口を登録しています。CPSの一覧表示に対応した開発版では `cerune project list --manifest examples/pc32/Cerune.toml` で確認できます。
+[Cerune.toml](Cerune.toml) に3本の入口を登録しています。Cerune v0.12.0 では `cerune project list --manifest examples/pc32/Cerune.toml` で確認できます。
 
 各行は1本のプログラムです。2入力の例はどちらも [lib/pair_link.ceru](lib/pair_link.ceru) の関数を呼びます。`lib/` には共有する関数と型を置いています。表のファイルの `fn main` はリンカ例を起動します。以下に出てくるオブジェクト内の `main` は、リンクしたプログラムがどのアドレスから始まるかを示すシンボルです。
 
@@ -190,7 +190,7 @@ readelf -h -l pair-input/pair.elf
 
 ## 実行する
 
-LinuxでRust、Python 3、Clang、GNU objcopy・nm、`std:bytes` のリトルエンディアン変換と `debug-trace` を使える開発版Ceruneを用意し、Symnexaのルートで実行します。Rust版の比較を始めた時点のコミットは [`70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb) です。
+LinuxでRust、Python 3、Clang、GNU objcopy・nm、Cerune v0.12.0を用意し、Symnexaのルートで実行します。Rust版の比較を始めた時点のコミットは [`70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb) です。
 
 ```sh
 cargo build

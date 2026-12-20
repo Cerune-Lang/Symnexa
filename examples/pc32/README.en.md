@@ -94,9 +94,9 @@ The [comparison](compare.py) adds two names to `input.S`. They point to `1` befo
 
 ## Reading object bytes
 
-Use the [Cerune revision tested in CI](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568).
+Use the [Cerune v0.12.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.12.0).
 
-[The ELF reader](lib/elf.ceru) uses `read_le(borrow data, 40, 8)` from [`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/d1878e0710b6f2d6ca9b507ff7f7d16224e78568/src/standard/bytes.ceru) to read the section table offset at byte 40. Eight bytes yield `Some`. A short field yields `None`. `section` first checks that the selected row has all 64 bytes. It then reads the eight fields it needs in file order. Each `?` extracts the value from `Some` or returns `None` immediately. The relocation writer uses `encode_u32_le` for the displacement.
+[The ELF reader](lib/elf.ceru) uses `read_le(borrow data, 40, 8)` from [`std:bytes`](https://github.com/Cerune-Lang/Cerune/blob/v0.12.0/src/standard/bytes.ceru) to read the section table offset at byte 40. Eight bytes yield `Some`. A short field yields `None`. `section` first checks that the selected row has all 64 bytes. It then reads the eight fields it needs in file order. Each `?` extracts the value from `Some` or returns `None` immediately. The relocation writer uses `encode_u32_le` for the displacement.
 
 The [section table test](section_test.ceru) places two 64-byte rows after one leading byte. It checks all eight values in the second row, including their high bytes, then drops the last byte and expects `None`. Cerune counts eight bytes per `[u8]` element, so the [array allocation limit](../../Cerune.test.toml) is 129 × 8 = 1,032 bytes.
 
@@ -127,7 +127,7 @@ Compare exit status, output, diagnostics and directory contents in HIR, MIR, SSA
 | [pair.ceru](pair.ceru) | `first.o`, `second.o` | `text.bin` |
 | [pair_exec.ceru](pair_exec.ceru) | `first.o`, `second.o` | `pair.elf` |
 
-[Cerune.toml](Cerune.toml) declares these three entries. With a development build that supports CPS listing, run `cerune project list --manifest examples/pc32/Cerune.toml` to see them.
+[Cerune.toml](Cerune.toml) declares these three entries. Run `cerune project list --manifest examples/pc32/Cerune.toml` to see them.
 
 Each row is one program. Both two-input examples call functions in [lib/pair_link.ceru](lib/pair_link.ceru). The files under `lib/` contain shared functions and types. The `fn main` in each listed file starts the linker example. The `main` symbol read from an input object supplies the entry address of the linked program.
 
@@ -190,7 +190,7 @@ The entry point is the address of `main` in the table above. For caller-first or
 
 ## Run the comparison
 
-From the Symnexa root on Linux, use Rust, Python 3, Clang, GNU objcopy and nm, and a development build of Cerune with `std:bytes` little-endian functions and `debug-trace`. The initial Rust reference was [Symnexa commit `70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb).
+From the Symnexa root on Linux, use Rust, Python 3, Clang, GNU objcopy and nm, and Cerune v0.12.0. The initial Rust reference was [Symnexa commit `70489b5`](https://github.com/Cerune-Lang/Symnexa/commit/70489b57c072d47776bc6d8d6f578c54520b37bb).
 
 ```sh
 cargo build
