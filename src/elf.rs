@@ -50,37 +50,80 @@ pub struct ElfObject {
     pub relocations: Vec<Relocation>,
 }
 
-#[derive(Clone)]
-struct Header {
-    name: u32,
-    ty: u32,
-    flags: u64,
-    offset: u64,
-    size: u64,
-    link: usize,
-    info: usize,
-    align: u64,
-    entsize: u64,
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct SectionHeader {
+    pub name: u32,
+    pub ty: u32,
+    pub flags: u64,
+    pub addr: u64,
+    pub offset: u64,
+    pub size: u64,
+    pub link: u32,
+    pub info: u32,
+    pub align: u64,
+    pub entsize: u64,
+}
+
+impl SectionHeader {
+    fn read(row: &[u8]) -> Result<Self, String> {
+        Ok(Self {
+            name: u32_at(row, 0)?,
+            ty: u32_at(row, 4)?,
+            flags: u64_at(row, 8)?,
+            addr: u64_at(row, 16)?,
+            offset: u64_at(row, 24)?,
+            size: u64_at(row, 32)?,
+            link: u32_at(row, 40)?,
+            info: u32_at(row, 44)?,
+            align: u64_at(row, 48)?,
+            entsize: u64_at(row, 56)?,
+        })
+    }
+
+    pub(crate) fn append_to(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.name.to_le_bytes());
+        out.extend_from_slice(&self.ty.to_le_bytes());
+        out.extend_from_slice(&self.flags.to_le_bytes());
+        out.extend_from_slice(&self.addr.to_le_bytes());
+        out.extend_from_slice(&self.offset.to_le_bytes());
+        out.extend_from_slice(&self.size.to_le_bytes());
+        out.extend_from_slice(&self.link.to_le_bytes());
+        out.extend_from_slice(&self.info.to_le_bytes());
+        out.extend_from_slice(&self.align.to_le_bytes());
+        out.extend_from_slice(&self.entsize.to_le_bytes());
+    }
 }
 
 pub fn range(data: &[u8], offset: u64, len: u64) -> Result<&[u8], String> {
     let start = usize::try_from(offset).map_err(|_| "file offset overflow")?;
     let size = usize::try_from(len).map_err(|_| "file length overflow")?;
     let end = start.checked_add(size).ok_or("file range overflow")?;
-    data.get(start..end).ok_or_else(|| "truncated ELF input".into())
+    data.get(start..end)
+        .ok_or_else(|| "truncated ELF input".into())
 }
 pub fn u16_at(data: &[u8], offset: u64) -> Result<u16, String> {
-    Ok(u16::from_le_bytes(range(data, offset, 2)?.try_into().unwrap()))
+    Ok(u16::from_le_bytes(
+        range(data, offset, 2)?.try_into().unwrap(),
+    ))
 }
 pub fn u32_at(data: &[u8], offset: u64) -> Result<u32, String> {
-    Ok(u32::from_le_bytes(range(data, offset, 4)?.try_into().unwrap()))
+    Ok(u32::from_le_bytes(
+        range(data, offset, 4)?.try_into().unwrap(),
+    ))
 }
 pub fn u64_at(data: &[u8], offset: u64) -> Result<u64, String> {
-    Ok(u64::from_le_bytes(range(data, offset, 8)?.try_into().unwrap()))
+    Ok(u64::from_le_bytes(
+        range(data, offset, 8)?.try_into().unwrap(),
+    ))
 }
 fn cstring(bytes: &[u8], offset: u32) -> Result<String, String> {
-    let tail = bytes.get(offset as usize..).ok_or("string offset out of range")?;
-    let end = tail.iter().position(|x| *x == 0).ok_or("unterminated string")?;
+    let tail = bytes
+        .get(offset as usize..)
+        .ok_or("string offset out of range")?;
+    let end = tail
+        .iter()
+        .position(|x| *x == 0)
+        .ok_or("unterminated string")?;
     std::str::from_utf8(&tail[..end])
         .map(str::to_string)
         .map_err(|_| "invalid UTF-8 in ELF string table".into())
@@ -109,22 +152,14 @@ impl ElfObject {
         if shentsize < 64 || shnum == 0 || shstrndx == 0 || shstrndx >= shnum {
             return Err("unsupported section header table".into());
         }
-        let table_size = shentsize.checked_mul(shnum as u64).ok_or("section table overflow")?;
+        let table_size = shentsize
+            .checked_mul(shnum as u64)
+            .ok_or("section table overflow")?;
         range(bytes, shoff, table_size)?;
         let mut headers = Vec::with_capacity(shnum);
         for i in 0..shnum {
             let p = shoff + i as u64 * shentsize;
-            headers.push(Header {
-                name: u32_at(bytes, p)?,
-                ty: u32_at(bytes, p + 4)?,
-                flags: u64_at(bytes, p + 8)?,
-                offset: u64_at(bytes, p + 24)?,
-                size: u64_at(bytes, p + 32)?,
-                link: u32_at(bytes, p + 40)? as usize,
-                info: u32_at(bytes, p + 44)? as usize,
-                align: u64_at(bytes, p + 48)?,
-                entsize: u64_at(bytes, p + 56)?,
-            });
+            headers.push(SectionHeader::read(range(bytes, p, 64)?)?);
         }
         if headers[shstrndx].ty != SHT_STRTAB {
             return Err("invalid section name table".into());
@@ -152,7 +187,9 @@ impl ElfObject {
                 data,
             });
         }
-        let symtabs: Vec<usize> = headers.iter().enumerate()
+        let symtabs: Vec<usize> = headers
+            .iter()
+            .enumerate()
             .filter_map(|(i, h)| (h.ty == SHT_SYMTAB).then_some(i))
             .collect();
         if symtabs.len() != 1 {
@@ -160,12 +197,15 @@ impl ElfObject {
         }
         let tab_index = symtabs[0];
         let tab = &headers[tab_index];
-        if tab.link >= shnum || headers[tab.link].ty != SHT_STRTAB
-            || tab.entsize < 24 || tab.size % tab.entsize != 0
+        let str_index = tab.link as usize;
+        if str_index >= shnum
+            || headers[str_index].ty != SHT_STRTAB
+            || tab.entsize < 24
+            || tab.size % tab.entsize != 0
         {
             return Err("invalid SYMTAB metadata".into());
         }
-        let strings = &sections[tab.link].data;
+        let strings = &sections[str_index].data;
         let mut symbols = Vec::new();
         for i in 0..tab.size / tab.entsize {
             let p = i * tab.entsize;
@@ -184,11 +224,12 @@ impl ElfObject {
             if h.ty != SHT_RELA && h.ty != SHT_REL {
                 continue;
             }
-            if h.info >= shnum || h.link != tab_index {
+            let target_section = h.info as usize;
+            if target_section >= shnum || h.link as usize != tab_index {
                 return Err("relocation section has invalid target or symbol table".into());
             }
             if h.ty == SHT_REL {
-                if sections[h.info].flags & SHF_ALLOC != 0 {
+                if sections[target_section].flags & SHF_ALLOC != 0 {
                     return Err("SHT_REL relocations are not supported".into());
                 }
                 continue;
@@ -205,7 +246,7 @@ impl ElfObject {
                     return Err("relocation references invalid symbol".into());
                 }
                 relocations.push(Relocation {
-                    target_section: h.info,
+                    target_section,
                     offset: u64_at(b, p)?,
                     symbol: sym,
                     kind: info as u32,
@@ -213,13 +254,32 @@ impl ElfObject {
                 });
             }
         }
-        Ok(Self { name: name.into(), sections, symbols, relocations })
+        Ok(Self {
+            name: name.into(),
+            sections,
+            symbols,
+            relocations,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn section_header_keeps_every_field_in_file_order() {
+        let row: Vec<u8> = (0..64).collect();
+        let header = SectionHeader::read(&row).unwrap();
+        assert_eq!(header.addr, 0x1716_1514_1312_1110);
+        assert_eq!(header.link, 0x2b2a_2928);
+        assert_eq!(header.info, 0x2f2e_2d2c);
+        let mut out = vec![0xff];
+        header.append_to(&mut out);
+        assert_eq!(out[0], 0xff);
+        assert_eq!(out[1..], row);
+        assert!(SectionHeader::read(&row[..63]).is_err());
+    }
+
     #[test]
     fn reject_wrong_format() {
         assert!(ElfObject::parse("broken", b"hello").is_err());
