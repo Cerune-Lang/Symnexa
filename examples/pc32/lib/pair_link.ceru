@@ -5,9 +5,13 @@ import "elf.ceru" as elf;
 type Definition { name: [u8], offset: u64 }
 
 fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
-    if objects[0].has_rela == objects[1].has_rela { print("expected one relocation across two objects"); return; }
-    mut caller: i64 = 0;
-    if objects[1].has_rela { caller = 1; }
+    mut caller: i64 = -1;
+    for (i: i64, obj: elf::Object in objects) {
+        if !obj.has_rela || obj.rela.size == 0 { continue; }
+        if obj.rela.size != 24 || caller >= 0 { print("expected one relocation across two objects"); return; }
+        caller = i;
+    }
+    if caller < 0 { print("expected one relocation across two objects"); return; }
     mut starts: [u64; 2] = [0, 0];
     mut total: u64 = 0;
     for (mut i: i64 = 0; i < 2; i = i + 1) {
@@ -36,7 +40,9 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
     opt::Option::<elf::Relocation>::Some { value: row } = elf::relocation(borrow caller_bytes, obj.rela.offset) else {
         print("invalid PC32 relocation"); return;
     };
-    if row.kind != 2 || !elf::fits(row.place, 4, obj.text.size) || row.symbol == 0 || row.symbol >= obj.sym.size / 24 {
+    // A static definition in the other object is the destination for both kinds.
+    if row.kind != 2 && row.kind != 4 { print("expected R_X86_64_PC32 or R_X86_64_PLT32"); return; }
+    if !elf::fits(row.place, 4, obj.text.size) || row.symbol == 0 || row.symbol >= obj.sym.size / 24 {
         print("invalid PC32 relocation"); return;
     }
 
@@ -104,11 +110,11 @@ fn link(data: [[u8]; 2], objects: [elf::Object; 2], executable: bool) -> void {
 
 fn run_pair(executable: bool) -> void {
     first: [u8] = fs::read_bytes("first.o", 65536);
-    match elf::inspect(borrow first) {
+    match elf::inspect_relocatable(borrow first) {
         elf::Inspection::Invalid { reason: why } => { print(why); },
         elf::Inspection::Valid { object: a } => {
             second: [u8] = fs::read_bytes("second.o", 65536);
-            match elf::inspect(borrow second) {
+            match elf::inspect_relocatable(borrow second) {
                 elf::Inspection::Invalid { reason: why } => { print(why); },
                 elf::Inspection::Valid { object: b } => { link([first, second], [a, b], executable); },
             }
