@@ -1,4 +1,4 @@
-"""Compare Cerune ELF observations with nm and PC32 results with the Rust LiseOS linker."""
+"""Compare Cerune ELF and COFF observations with nm and PC32 results with the Rust linker."""
 import argparse
 import json
 import shutil
@@ -216,7 +216,7 @@ def check_file_reads(args):
 
 
 def origin_reference(nm, obj, annotated, base=0):
-    """nm -p keeps the ELF symbol order, including names sharing an offset."""
+    """nm -p keeps symbol order, including names sharing an offset."""
     rows = [line.split() for line in subprocess.check_output([nm, "-p", "-P", obj]).splitlines()]
     labels = {}
     source = mir = length = 0
@@ -241,6 +241,52 @@ def origin_reference(nm, obj, annotated, base=0):
                f"source: {source}, mir: {mir}, origin_bytes: {length}, positions: {len(labels)}, "
                f"shared: {sum(size > 1 for size in sizes)}, max_at_one: {max(sizes, default=0)}}}")
     return position, labels.get(position, []), summary
+
+
+def check_coff_origins(args, source, obj, verify, reject_link):
+    for label, flags in [("plain", []), ("ssa", ["--ssa", "--annotate-origins"]),
+                         ("mir", ["--annotate-origins"])]:
+        obj.unlink(missing_ok=True)
+        subprocess.run([args.cerune, "emit-obj", source, "--target", "x86_64-pc-windows-msvc",
+                        *flags, "-o", obj], check=True)
+        pos, aliases, stats = origin_reference(args.nm, obj, bool(flags))
+        verify(f"COFF {label}", [str(pos)], [*aliases, stats])
+        print(f"COFF {label}: {len(aliases)} names at {pos}, four routes match nm")
+    reject_link("expected x86-64 little-endian ET_REL")
+    raw = obj.read_bytes()
+    table, count = struct.unpack_from("<II", raw, 8)
+    strings = table + count * 18
+    rows = range(table, strings, 18)
+    # An eight-byte inline name has no terminator. The next byte is the symbol value.
+    main, = [at for at in rows if raw[at:at + 8] == b"main\0\0\0\0"]
+    edited = bytearray(raw)
+    edited[main:main + 8] = b"eightchr"
+    obj.write_bytes(edited)
+    offset, names, summary = origin_reference(args.nm, obj, True)
+    verify("COFF eight-byte name", [str(offset)], [*names, summary])
+
+    # Corrupt a late alias to check that no earlier name reaches stdout on failure.
+    wanted = aliases[-1].encode("ascii") + b"\0"
+    row, = [at for at in rows if raw[at:at + 4] == bytes(4)
+            and raw.startswith(wanted, strings + struct.unpack_from("<I", raw, at + 4)[0])]
+    text_size = struct.unpack_from("<I", raw, 20 + 16)[0]
+    for label, at, fmt, value, error in [
+        ("count", 12, "I", 0xffffffff, "invalid COFF tables"),
+        ("table in headers", 8, "I", 20, "invalid COFF tables"),
+        ("overlapping section", 60 + 20, "I", 0, "invalid COFF tables"),
+        ("short string table", strings, "I", 3, "invalid COFF tables"),
+        ("name in size word", row + 4, "I", 3, "invalid symbol table"),
+        ("name past end", row + 4, "I", len(raw) - strings, "invalid symbol table"),
+        ("section", row + 12, "H", 65535, "invalid symbol table"),
+        ("auxiliary row", row + 17, "B", 1, "invalid symbol table"),
+        ("unterminated name", len(raw) - 1, "B", 65, "invalid symbol table"),
+        ("invalid utf8", raw.index(wanted), "B", 255, "invalid symbol table"),
+        ("outside code", row + 8, "I", text_size + 1, "symbol outside text"),
+    ]:
+        broken = bytearray(raw)
+        struct.pack_into("<" + fmt, broken, at, value)
+        obj.write_bytes(broken)
+        verify(f"COFF {label}", [str(pos)], [error])
 
 
 def check_origins(args):
@@ -376,6 +422,8 @@ def check_origins(args):
             struct.pack_into("<Q", invalid, code + 16, base)
             obj.write_bytes(invalid)
             verify(error, [str(pos)], [error])
+
+        check_coff_origins(args, source, obj, verify, reject_link)
 
 
 def main():

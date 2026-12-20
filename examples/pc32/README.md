@@ -29,7 +29,7 @@ cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions
 
 ## 同じ位置を指す名前を調べる
 
-[origins](origins.ceru) は Cerune が生成した x86-64 の ELF64 Object を読み、ソースと MIR の命令が機械語のどこに対応するかを調べます。Symnexa のルートで次の例を試せます。空の `target/inspect` ディレクトリを作り、`project plan` で読取り対象が `input.o` だけであることを確認します。
+[origins](origins.ceru) は Cerune が生成した x86-64 の ELF64・COFF Object を読み、ソースと MIR の命令が機械語のどこに対応するかを調べます。Symnexa のルートで次の例を試せます。空の `target/inspect` ディレクトリを作り、`project plan` で読取り対象が `input.o` だけであることを確認します。
 
 ```sh
 mkdir -p target/inspect
@@ -51,7 +51,7 @@ cerune_origin_n2_main_2
 
 | 項目 | 数え方 |
 | --- | --- |
-| `symbols`, `name_bytes` | 先頭の空の行を除いたシンボル数と、各行の名前の合計バイト数。終端の NUL は除外 |
+| `symbols`, `name_bytes` | ELF は空の先頭行の次から、COFF は先頭行から数えたシンボル数と名前の合計バイト数。終端の NUL と埋め草は除外 |
 | `source`, `mir`, `origin_bytes` | 実行用セクションに定義された `cerune_origin_n` ＋数字と `cerune_origin_mir_` で始まる名前の件数と合計バイト数 |
 | `positions`, `shared`, `max_at_one` | 出自の名前がある位置の数、うち複数の名前がある位置の数、1か所の最大件数 |
 
@@ -62,7 +62,15 @@ cerune project build native origins --manifest Cerune.toml --allow-read . --targ
 target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --max-bytes 67108864
 ```
 
-[検証に使った入力](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) は出自の名前が841,745件、位置が412,791か所です。読取りは実行用セクション1個と、そこを指す RELA 表が最大1個の入力に対応します。集計時は表の中に複数の行があっても元のバイト列を保ちます。リンクの例は従来どおり1件を適用します。
+[検証に使った入力](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) は出自の名前が841,745件、位置が412,791か所です。ELF の読取りは実行用セクション1個と、そこを指す RELA 表が最大1個の入力に対応します。集計時は表の中に複数の行があっても元のバイト列を保ちます。リンクの例は従来どおり1件を適用します。
+
+### Windows の Object を調べる
+
+上の例で `emit-obj` のターゲットを `x86_64-pc-windows-msvc` に変更します。新しい出力先に同じ名前の `input.o` を作り、`--file-root` にそのディレクトリを指定します。ファイルの先頭2バイトが `64 86` のとき、[COFF の読取り](lib/coff.ceru)を使います。
+
+Sashimi が生成する通常の AMD64 COFF が対象です。最初の実行用セクションは `.text` で、セクションの総数は2または3、各シンボルは補助行を持たない18バイトの1行です。8バイト以下の名前は行内から、それより長い名前は文字列表から読みます。ファイル内の位置を検査してから名前をまとめて表示します。リンク用の入力は引き続き ELF です。
+
+[比較試験](compare.py) は出自なし・MIR・SSA の Object に対し、`nm -p -P input.o` と4経路の集計と表示順を照合します。例えば `print(7 * 8);` の位置は、手元の Cerune 開発版で Linux 向けが `-- 3264`、Windows 向けが `-- 3273` でした。どちらも上の3つの名前を返します。
 
 ### リンク後の同じ位置を調べる
 

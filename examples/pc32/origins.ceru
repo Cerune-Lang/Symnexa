@@ -1,4 +1,5 @@
 import "lib/elf.ceru" as elf;
+import "lib/coff.ceru" as coff;
 import "std:bytes" as bytes;
 import "std:env" as env;
 import "std:fs::bytes" as fs;
@@ -22,17 +23,42 @@ fn identifier(borrow name: [u8]) -> bool {
     return true;
 }
 
-fn report(borrow data: [u8], obj: elf::Object, wanted: i64) -> void {
-    size: = i64(obj.text.size);
+enum Tables {
+    Elf { entries: elf::Section, names: elf::Section },
+    Coff { object: coff::Object }
+}
+type Code { section: u64, base: u64, size: u64 }
+type Span { start: i64, end: i64 }
+type Row { name: Span, section: u64, value: u64 }
+
+fn row(borrow data: [u8], tables: Tables, index: u64) -> opt::Option<Row> {
+    match tables {
+        Tables::Elf { entries: entries, names: names } => {
+            // ELF starts with a null symbol. COFF starts with the first name.
+            sym: elf::Symbol = elf::symbol(borrow data, entries, index + 1)?;
+            name: elf::Name = elf::name_range(borrow data, names, sym.name)?;
+            return opt::Option::<Row>::Some { value: Row {
+                name: Span { start: name.start, end: name.end }, section: sym.section, value: sym.value
+            } };
+        },
+        Tables::Coff { object: obj } => {
+            sym: coff::Symbol = coff::symbol(borrow data, obj, index)?;
+            return opt::Option::<Row>::Some { value: Row {
+                name: Span { start: sym.start, end: sym.end }, section: sym.section, value: sym.value
+            } };
+        },
+    }
+}
+
+fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64) -> void {
+    size: = i64(code.size);
     if wanted > size { print("offset outside text"); return; }
     source_prefix: = text::to_bytes("cerune_origin_n");
     mir_prefix: = text::to_bytes("cerune_origin_mir_");
-    count: = i64(obj.sym.size / 24);
-    if count == 0 { print("missing null symbol"); return; }
     // The last position can hold a label just past the final byte.
     mut hits: [i64] = array_repeat::<i64>(0, size + 1);
     // Keep only the requested spans until every row has passed validation.
-    mut selected: [elf::Name] = array_repeat::<elf::Name>(elf::Name { start: 0, end: 0 }, 0);
+    mut selected: [Span] = array_repeat::<Span>(Span { start: 0, end: 0 }, 0);
     mut names: = 0;
     mut source: = 0;
     mut mir: = 0;
@@ -40,17 +66,15 @@ fn report(borrow data: [u8], obj: elf::Object, wanted: i64) -> void {
     mut positions: = 0;
     mut shared: = 0;
     mut peak: = 0;
-    for (mut i: = 1; i < count; i = i + 1) {
-        opt::Option::<elf::Symbol>::Some { value: sym } = elf::symbol(borrow data, obj.sym, u64(i)) else {
+    for (mut i: = 0; i < count; i = i + 1) {
+        opt::Option::<Row>::Some { value: sym } = row(borrow data, tables, u64(i)) else {
             print("invalid symbol table"); return;
         };
-        opt::Option::<elf::Name>::Some { value: span } = elf::name_range(borrow data, obj.names, sym.name) else {
-            print("invalid symbol name"); return;
-        };
+        span: = sym.name;
         length: = span.end - span.start;
         names = names + length;
-        if sym.section != obj.text_index { continue; }
-        if sym.value < obj.text_base || sym.value - obj.text_base > obj.text.size {
+        if sym.section != code.section { continue; }
+        if sym.value < code.base || sym.value - code.base > code.size {
             print("symbol outside text"); return;
         }
         if length > array_len(source_prefix) && bytes::starts_with(borrow data[span.start..span.end], borrow source_prefix) {
@@ -62,7 +86,7 @@ fn report(borrow data: [u8], obj: elf::Object, wanted: i64) -> void {
         } else { continue; }
         if !identifier(borrow data[span.start..span.end]) { print("invalid origin name"); return; }
         origin_bytes = origin_bytes + length;
-        pos: = i64(sym.value - obj.text_base);
+        pos: = i64(sym.value - code.base);
         n: = hits[pos] + 1;
         hits[pos] = n;
         if n == 1 { positions = positions + 1; }
@@ -75,13 +99,13 @@ fn report(borrow data: [u8], obj: elf::Object, wanted: i64) -> void {
             if !array_try_push(selected, span) { print("missing name slot"); return; }
         }
     }
-    for (span: elf::Name in borrow selected) {
+    for (span: Span in borrow selected) {
         text::FromUtf8::Ok { text: name } = text::try_from_utf8_slice(borrow data[span.start..span.end]) else {
             print("invalid origin name"); return;
         };
         print(name);
     }
-    print(Report { symbols: count - 1, name_bytes: names, source: source, mir: mir,
+    print(Report { symbols: count, name_bytes: names, source: source, mir: mir,
         origin_bytes: origin_bytes, positions: positions, shared: shared, max_at_one: peak });
 }
 
@@ -112,8 +136,21 @@ fn main() -> void {
         wanted = n;
     }
     data: [u8] = fs::read_bytes("input.o", limit);
+    if coff::is_amd64(borrow data) {
+        opt::Option::<coff::Object>::Some { value: obj } = coff::inspect(borrow data) else {
+            print("invalid COFF tables"); return;
+        };
+        code: = Code { section: 1, base: 0, size: obj.text_size };
+        report(borrow data, Tables::Coff { object: obj }, code, i64(obj.count), wanted);
+        return;
+    }
     match elf::inspect_tables(borrow data) {
-        elf::Inspection::Valid { object: obj } => { report(borrow data, obj, wanted); },
+        elf::Inspection::Valid { object: obj } => {
+            count: = i64(obj.sym.size / 24);
+            if count == 0 { print("missing null symbol"); return; }
+            code: = Code { section: obj.text_index, base: obj.text_base, size: obj.text.size };
+            report(borrow data, Tables::Elf { entries: obj.sym, names: obj.names }, code, count - 1, wanted);
+        },
         elf::Inspection::Invalid { reason: why } => { print(why); },
     }
 }

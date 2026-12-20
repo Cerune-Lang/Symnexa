@@ -16,7 +16,7 @@ Symnexa will resolve symbols and relocations in object files and produce executa
 | Program headers | Read-only, executable, and writable `PT_LOAD` segments |
 | Excluded | Dynamic linking, shared libraries, TLS, PE executables |
 
-The LiseOS boot test checks the entry address and execute permission in an x86-64 ELF. COFF input is a possible extension.
+The LiseOS boot test checks the entry address and execute permission in an x86-64 ELF. The [origin inspector](../../examples/pc32/README.en.md) can also read Windows COFF objects from Sashimi. COFF linking is a possible extension.
 
 ## Linking
 

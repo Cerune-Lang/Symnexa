@@ -29,7 +29,7 @@ cerune project run pair-exec --manifest Cerune.toml --allow-read . --permissions
 
 ## Inspect names at the same offset
 
-[origins](origins.ceru) reads an x86-64 ELF64 object from Cerune and locates the source and MIR labels in the machine code. From the Symnexa root, create a fresh directory. Check that `project plan` lists only read access to `input.o`.
+[origins](origins.ceru) reads an x86-64 ELF64 or COFF object from Cerune and locates the source and MIR labels in the machine code. From the Symnexa root, create a fresh directory. Check that `project plan` lists only read access to `input.o`.
 
 ```sh
 mkdir -p target/inspect
@@ -51,7 +51,7 @@ This single position traces back to MIR block 0, its instruction 0 and source no
 
 | Fields | What they count |
 | --- | --- |
-| `symbols`, `name_bytes` | Symbol rows after the null entry and the sum of the name lengths in bytes, excluding each terminating NUL |
+| `symbols`, `name_bytes` | Rows after the null entry in ELF or all rows in COFF, and the sum of name lengths excluding NUL and padding |
 | `source`, `mir`, `origin_bytes` | Counts and combined length of names defined in executable code starting with `cerune_origin_n` followed by a digit or with `cerune_origin_mir_` |
 | `positions`, `shared`, `max_at_one` | Distinct positions with origin names, positions with multiple names and the largest number at one position |
 
@@ -62,7 +62,15 @@ cerune project build native origins --manifest Cerune.toml --allow-read . --targ
 target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --max-bytes 67108864
 ```
 
-[The measured input](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) has 841,745 origin names at 412,791 positions. The reader accepts one executable section and at most one RELA table targeting that section. Inspection keeps the original bytes intact even with many rows in the table. The linking examples still apply a single relocation.
+[The measured input](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7879487443) has 841,745 origin names at 412,791 positions. The ELF reader accepts one executable section and at most one RELA table targeting that section. Inspection keeps the original bytes intact even with many rows in the table. The linking examples still apply a single relocation.
+
+### Inspect a Windows object
+
+In the example above, change the `emit-obj` target to `x86_64-pc-windows-msvc`. Create `input.o` in a fresh directory and point `--file-root` there. The first two bytes `64 86` select the [COFF reader](lib/coff.ceru).
+
+The reader handles ordinary AMD64 COFF emitted by Sashimi. It expects two or three sections with executable `.text` first, and 18-byte symbol rows without auxiliary records. Names of up to eight bytes are inline. Longer names refer to the string table. All positions are checked before displaying the selected names. Linking still takes ELF inputs.
+
+The [comparison](compare.py) checks totals and display order against `nm -p -P input.o` on four routes for plain objects and objects with MIR or SSA annotations. For `print(7 * 8);`, a local Cerune development build gave the three names above at `-- 3264` for Linux and `-- 3273` for Windows.
 
 ### Inspect a position after linking
 
