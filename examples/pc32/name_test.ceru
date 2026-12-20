@@ -1,0 +1,32 @@
+import "lib/elf.ceru" as elf;
+import "std:option" as opt;
+
+fn show(borrow data: [u8], table: elf::Section, offset: u64) -> void {
+    opt::Option::<elf::Name>::Some { value: name } = elf::name_range(borrow data, table, offset) else {
+        print("missing");
+        return;
+    };
+    print([name.start, name.end]);
+}
+
+fn table(size: u64) -> elf::Section {
+    return elf::Section {
+        kind: 3, flags: 0, address: 0, offset: 1, size: size,
+        link: 0, info: 0, alignment: 1, stride: 0
+    };
+}
+
+fn main() -> void {
+    // The string table occupies bytes [1, 7). NUL at byte 7 belongs to the next section.
+    data: [u8; 8] = [255, 0, 109, 97, 105, 110, 0, 0];
+    strings: = table(6);
+    show(borrow data, strings, 0); // Empty name.
+    show(borrow data, strings, 1); // main
+    show(borrow data, strings, 3); // in
+    show(borrow data, strings, 6); // Offset exactly at the end.
+    show(borrow data, strings, 18446744073709551615u64);
+    show(borrow data[0..6], strings, 1); // File ends inside the table.
+    shorter: = table(5); // The first NUL after main is now outside the table.
+    show(borrow data, shorter, 1);
+    show(borrow data, shorter, 0); // The first entry is still readable.
+}

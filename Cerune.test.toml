@@ -14,3 +14,11 @@ array_heap_limit = 1032
 [tests.section.expect]
 termination = "normal"
 stdout = "[2147483649, 9223372036854775810, 18374686479671623687, 72057594037927939, 72057594037927940]\n[16777221, 16777222, 72057594037927944, 72057594037927945]\nNone{}\nNone{}\nNone{}\n"
+
+[tests.names]
+target = "name-test"
+routes = ["hir", "mir", "ssa", "vm"]
+array_heap_limit = 0
+[tests.names.expect]
+termination = "normal"
+stdout = "[1, 1]\n[2, 6]\n[4, 6]\nmissing\nmissing\nmissing\nmissing\n[1, 1]\n"
