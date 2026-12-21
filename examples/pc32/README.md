@@ -200,3 +200,5 @@ python3 examples/pc32/compare.py --cerune /path/to/cerune --symnexa target/debug
 ```
 
 [比較試験](compare.py)はケースごとに入力オブジェクトを組み立て、Rust版とCeruneのHIR・MIR・SSA・VMに同じバイトを渡します。Rust版の `ET_EXEC` から入口と `.text` を取り出し、Ceruneの表示と保存内容に照合します。`nm -P` でRust版の `anchor` のアドレスを読み、書込み位置・変位・加数から得られる値とも照合します。桁あふれの3例では、32ビットの上限・下限と、セクション間の距離を加えると初めて上限を超える入力を試します。Rust版はエラー終了し、Ceruneの例は `PC32 overflow` を表示して保存前に戻ります。
+
+[Cerune の開発版](https://github.com/Cerune-Lang/Cerune/commit/f67b6feb63dfe82cad72509915ca71d2e9041292)で保存後の実行も試すには、上のコマンドの末尾に `--saved-apply` を加えます。試験は `apply` の権限が `input.o` の読取りと `text.bin` の新規保存だけであることを確かめ、IR と VM のファイルを一度ずつ作ります。各ファイルを読み戻し、成功する5例で入口・変位・全バイトを、桁あふれの3例で表示と出力ファイルが作られなかったことを確認します。
