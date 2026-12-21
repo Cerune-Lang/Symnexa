@@ -31,29 +31,34 @@ def rx_segment(image):
     return entry, rx, image[offset:offset + size]
 
 
-def build_apply_images(args, directory):
+def build_images(args, directory, target):
     project = HERE.parents[1]
     manifest = project / "Cerune.toml"
-    plan = subprocess.check_output([args.cerune, "project", "plan", "apply",
+    plan = subprocess.check_output([args.cerune, "project", "plan", target,
                                     "--manifest", manifest, "--json"], timeout=30)
     grants = json.loads(plan)["run_permissions"]
     digest = grants.pop("sha256")
-    if grants != {"file-create": ["text.bin"], "file-read": ["input.o"],
+    inputs, output = {
+        "apply": (["input.o"], "text.bin"),
+        "pair": (["first.o", "second.o"], "text.bin"),
+        "pair-exec": (["first.o", "second.o"], "pair.elf"),
+    }[target]
+    if grants != {"file-create": [output], "file-read": inputs,
                   "process-targets": [], "tcp-targets": []}:
-        raise RuntimeError("expected apply to read input.o and create text.bin only")
+        raise RuntimeError(f"{target}: unexpected permissions")
 
-    commands = []
+    commands = {}
     for fmt in ("ir", "vm"):
-        image = directory / fmt
-        subprocess.run([args.cerune, "project", "build", fmt, "apply", "--manifest", manifest,
+        image = directory / f"{target}.{fmt}"
+        subprocess.run([args.cerune, "project", "build", fmt, target, "--manifest", manifest,
                         "--allow-read", project, "--include-sources", "-o", image], check=True, timeout=60)
-        commands.append((f"saved-{fmt}", [args.cerune, "run-image", fmt, image, "--manifest", manifest,
-                                          "--target", "apply", "--permissions-sha256", digest]))
+        commands[f"saved-{fmt}"] = [args.cerune, "run-image", fmt, image, "--manifest", manifest,
+                                    "--target", target, "--permissions-sha256", digest]
     return commands
 
 
 def compare(args, root, case, objects, program, symbol, main_offset, field, displacement,
-            errors=None, image_error=None, *, saved=()):
+            errors=None, image_error=None, *, saved=None):
     elf = root / "rust.elf"
     rust = subprocess.run([args.symnexa, "link", "--liseos", "-o", elf, *objects],
                           capture_output=True, encoding="utf-8")
@@ -78,51 +83,77 @@ def compare(args, root, case, objects, program, symbol, main_offset, field, disp
         if text[field:field + 4] != struct.pack("<i", displacement):
             raise RuntimeError(f"{case}: unexpected Rust displacement in {text.hex()}")
 
-    def run(label, command):
+    # A separate directory per route keeps the create-only writes independent.
+    # Compare each application's trace to its own HIR run on the same objects.
+    traces = {}
+    expected_elf = None
+
+    def execute(label, files, name, command):
+        trace = root / f"{label}-{name}.jsonl"
+        options = ["--trace", trace] if saved else []
+        result = subprocess.run([*command, "--file-root", files, *options], check=True,
+                                capture_output=True, text=True, timeout=60)
+        if result.stderr:
+            raise RuntimeError(f"{case}/{label}/{name}: unexpected diagnostic: {result.stderr!r}")
+        if saved:
+            events = trace.read_bytes()
+            if not events or events != traces.setdefault(name, events):
+                raise RuntimeError(f"{case}/{label}/{name}: execution trace differs from HIR")
+        return result.stdout.splitlines()
+
+    routes = {}
+    programs = (program, "pair_exec.ceru") if program == "pair.ceru" else (program,)
+    for command, *options in ROUTES:
+        label = "-".join([command, *options])
+        routes[label] = {name: [args.cerune, command, HERE / name, *options]
+                         for name in programs}
+    if saved:
+        for name, commands in saved.items():
+            for label, command in commands.items():
+                routes.setdefault(label, {})[name] = command
+
+    for label, commands in routes.items():
         files = root / label
         files.mkdir()
         for obj in objects:
             shutil.copyfile(obj, files / obj.name)
-        result = subprocess.run([*command, "--file-root", files], check=True, capture_output=True,
-                                text=True, timeout=60)
+        lines = execute(label, files, program, commands[program])
         output = files / "text.bin"
-        if result.stderr:
-            raise RuntimeError(f"{case}/{label}: unexpected diagnostic: {result.stderr!r}")
         if errors:
-            if result.stdout.splitlines() != errors[1].splitlines() or output.exists():
-                raise RuntimeError(f"{case}/{label}: expected rejection, got {result.stdout!r}")
-        elif result.stdout.splitlines() != [str(entry), str(displacement)] or output.read_bytes() != text:
-            raise RuntimeError(f"{case}/{label}: entry, displacement or text differs: {result.stdout!r}")
-        return files
-
-    for label, command in saved:
-        run(label, command)
-    for command, *options in ROUTES:
-        files = run("-".join([command, *options]), [args.cerune, command, HERE / program, *options])
+            if lines != errors[1].splitlines() or output.exists():
+                raise RuntimeError(f"{case}/{label}: expected rejection, got {lines!r}")
+        elif lines != [str(entry), str(displacement)] or output.read_bytes() != text:
+            raise RuntimeError(f"{case}/{label}: entry, displacement or text differs: {lines!r}")
         if program == "pair.ceru":
-            result = subprocess.run([args.cerune, command, HERE / "pair_exec.ceru", *options,
-                                     "--file-root", files], check=True, capture_output=True, text=True)
+            lines = execute(label, files, "pair_exec.ceru", commands["pair_exec.ceru"])
             image = files / "pair.elf"
             expected_error = errors[1] if errors else image_error
             if expected_error:
-                if result.stdout.splitlines() != expected_error.splitlines() or image.exists():
-                    raise RuntimeError(f"{case}/{command}: expected image rejection, got {result.stdout!r}")
+                if lines != expected_error.splitlines() or image.exists():
+                    raise RuntimeError(f"{case}/{label}: expected image rejection, got {lines!r}")
             else:
                 raw = image.read_bytes()
+                if expected_elf is None:
+                    expected_elf = raw
+                elif raw != expected_elf:
+                    raise RuntimeError(f"{case}/{label}: ELF bytes differ from HIR")
                 actual = rx_segment(raw)
-                if actual != rx_segment(elf.read_bytes()) or result.stdout.splitlines() != [str(entry), str(displacement)]:
-                    raise RuntimeError(f"{case}/{command}: ELF entry, RX header, payload or printed values differ")
+                if actual != rx_segment(elf.read_bytes()) or lines != [str(entry), str(displacement)]:
+                    raise RuntimeError(f"{case}/{label}: ELF entry, RX header, payload or printed values differ")
                 if struct.unpack_from("<H", raw, 56)[0] != 1 or len(raw) != 4096 + len(text):
-                    raise RuntimeError(f"{case}/{command}: expected a single code segment")
+                    raise RuntimeError(f"{case}/{label}: expected a single code segment")
+        for obj in objects:
+            if (files / obj.name).read_bytes() != obj.read_bytes():
+                raise RuntimeError(f"{case}/{label}: input {obj.name} changed")
     if errors:
-        print(f"{case}: Rust and all {len(ROUTES) + len(saved)} Cerune routes rejected the input")
+        print(f"{case}: Rust and all {len(routes)} Cerune routes rejected the input")
     else:
         patch = text[field:field + 4].hex(" ")
         print(f"{case}: entry={entry:#x} {symbol}={addresses[0]:#x} displacement={displacement} "
               f"text_size={len(text)} patch={patch}")
 
 
-def check_plt32(args, folder):
+def check_plt32(args, folder, saved):
     """Compare both orders of a tail jump and a provider with an empty RELA table."""
 
     def rela(blob):
@@ -160,7 +191,8 @@ def check_plt32(args, folder):
             paths = [root / "first.o", root / "second.o"]
             for path, blob in zip(paths, inputs):
                 path.write_bytes(blob)
-            compare(args, root, case, paths, "pair.ceru", "ribune_answer", entry, field, displacement, errors)
+            compare(args, root, case, paths, "pair.ceru", "ribune_answer", entry, field, displacement, errors,
+                    saved=saved)
 
     pair("plt32", [caller, provider])
     pair("plt32-reversed", [provider, caller], 32, 33, -37)
@@ -177,7 +209,7 @@ def check_plt32(args, folder):
     pair("no-reference", [provider, provider], errors=("duplicate global symbol: ribune_answer", count_error))
 
 
-def check_names(args):
+def check_names(args, saved):
     """Change only the name bytes, keeping every ELF offset intact."""
     bad = "invalid UTF-8 in ELF string table"
     japanese = "水鳥".encode()
@@ -207,7 +239,7 @@ def check_names(args):
                     raise RuntimeError(f"{label}: unexpected string table in {obj.name}")
                 obj.write_bytes(data.replace(name + b"\0", replacement.ljust(len(name) + 1, b"\0")))
             symbol = replacements[0].decode() if not errors else None
-            compare(args, root, label, objects, "pair.ceru", symbol, 1, 2, 13, errors)
+            compare(args, root, label, objects, "pair.ceru", symbol, 1, 2, 13, errors, saved=saved)
 
 
 def check_string_table(args):
@@ -590,16 +622,29 @@ def main():
     parser.add_argument("--sashimi-objects", type=Path, help="directory with Sashimi first.o and second.o")
     parser.add_argument("--saved-apply", action="store_true",
                         help="also compare saved IR and VM for apply with a development build of Cerune")
+    parser.add_argument("--saved-pair", action="store_true",
+                        help="also compare saved IR and VM for pair and pair-exec")
     args = parser.parse_args()
-    check_plt32(args, args.sashimi_objects)
+    with tempfile.TemporaryDirectory(prefix="symnexa-images-") as tmp:
+        directory = Path(tmp)
+        saved = {}
+        if args.saved_pair:
+            saved["pair.ceru"] = build_images(args, directory, "pair")
+            saved["pair_exec.ceru"] = build_images(args, directory, "pair-exec")
+        check_plt32(args, args.sashimi_objects, saved)
+        check_names(args, saved)
+        check_external(args, saved)
+        if saved:
+            print("pair and pair-exec: saved IR and VM matched outputs and traces")
+        apply = {"apply.ceru": build_images(args, directory, "apply")} if args.saved_apply else {}
+        check_apply(args, apply)
+
     check_origins(args)
-    check_names(args)
     check_string_table(args)
     check_file_reads(args)
-    with tempfile.TemporaryDirectory(prefix="symnexa-apply-") as tmp:
-        saved = build_apply_images(args, Path(tmp)) if args.saved_apply else ()
-        check_apply(args, saved)
 
+
+def check_external(args, saved):
     missing = ("unresolved symbol answer", f"unresolved symbol\n{list(b'answer')}")
     duplicate = ("duplicate global symbol: shared", f"duplicate global symbol\n{list(b'shared')}")
     for case, reverse, reference, definition, flags, errors in [
@@ -620,7 +665,8 @@ def main():
             main_offset, field, displacement = (9, 10, -11) if reverse else (1, 2, 13)
             compare(args, root, case, [first, second], "pair.ceru", reference,
                     main_offset, field, displacement, errors,
-                    image_error="expected only text in the load image" if case == "extra-data" else None)
+                    image_error="expected only text in the load image" if case == "extra-data" else None,
+                    saved=saved)
 
 
 if __name__ == "__main__":
