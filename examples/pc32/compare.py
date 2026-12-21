@@ -31,7 +31,29 @@ def rx_segment(image):
     return entry, rx, image[offset:offset + size]
 
 
-def compare(args, root, case, objects, program, symbol, main_offset, field, displacement, errors=None, image_error=None):
+def build_apply_images(args, directory):
+    project = HERE.parents[1]
+    manifest = project / "Cerune.toml"
+    plan = subprocess.check_output([args.cerune, "project", "plan", "apply",
+                                    "--manifest", manifest, "--json"], timeout=30)
+    grants = json.loads(plan)["run_permissions"]
+    digest = grants.pop("sha256")
+    if grants != {"file-create": ["text.bin"], "file-read": ["input.o"],
+                  "process-targets": [], "tcp-targets": []}:
+        raise RuntimeError("expected apply to read input.o and create text.bin only")
+
+    commands = []
+    for fmt in ("ir", "vm"):
+        image = directory / fmt
+        subprocess.run([args.cerune, "project", "build", fmt, "apply", "--manifest", manifest,
+                        "--allow-read", project, "--include-sources", "-o", image], check=True, timeout=60)
+        commands.append((f"saved-{fmt}", [args.cerune, "run-image", fmt, image, "--manifest", manifest,
+                                          "--target", "apply", "--permissions-sha256", digest]))
+    return commands
+
+
+def compare(args, root, case, objects, program, symbol, main_offset, field, displacement,
+            errors=None, image_error=None, *, saved=()):
     elf = root / "rust.elf"
     rust = subprocess.run([args.symnexa, "link", "--liseos", "-o", elf, *objects],
                           capture_output=True, encoding="utf-8")
@@ -56,19 +78,27 @@ def compare(args, root, case, objects, program, symbol, main_offset, field, disp
         if text[field:field + 4] != struct.pack("<i", displacement):
             raise RuntimeError(f"{case}: unexpected Rust displacement in {text.hex()}")
 
-    for command, *options in ROUTES:
-        files = root / "-".join([command, *options])
+    def run(label, command):
+        files = root / label
         files.mkdir()
         for obj in objects:
             shutil.copyfile(obj, files / obj.name)
-        result = subprocess.run([args.cerune, command, HERE / program, *options,
-                                 "--file-root", files], check=True, capture_output=True, text=True)
+        result = subprocess.run([*command, "--file-root", files], check=True, capture_output=True,
+                                text=True, timeout=60)
         output = files / "text.bin"
+        if result.stderr:
+            raise RuntimeError(f"{case}/{label}: unexpected diagnostic: {result.stderr!r}")
         if errors:
             if result.stdout.splitlines() != errors[1].splitlines() or output.exists():
-                raise RuntimeError(f"{case}/{command}: expected rejection, got {result.stdout!r}")
+                raise RuntimeError(f"{case}/{label}: expected rejection, got {result.stdout!r}")
         elif result.stdout.splitlines() != [str(entry), str(displacement)] or output.read_bytes() != text:
-            raise RuntimeError(f"{case}/{command}: entry, displacement or text differs: {result.stdout!r}")
+            raise RuntimeError(f"{case}/{label}: entry, displacement or text differs: {result.stdout!r}")
+        return files
+
+    for label, command in saved:
+        run(label, command)
+    for command, *options in ROUTES:
+        files = run("-".join([command, *options]), [args.cerune, command, HERE / program, *options])
         if program == "pair.ceru":
             result = subprocess.run([args.cerune, command, HERE / "pair_exec.ceru", *options,
                                      "--file-root", files], check=True, capture_output=True, text=True)
@@ -85,7 +115,7 @@ def compare(args, root, case, objects, program, symbol, main_offset, field, disp
                 if struct.unpack_from("<H", raw, 56)[0] != 1 or len(raw) != 4096 + len(text):
                     raise RuntimeError(f"{case}/{command}: expected a single code segment")
     if errors:
-        print(f"{case}: Rust and all four Cerune routes rejected the input")
+        print(f"{case}: Rust and all {len(ROUTES) + len(saved)} Cerune routes rejected the input")
     else:
         patch = text[field:field + 4].hex(" ")
         print(f"{case}: entry={entry:#x} {symbol}={addresses[0]:#x} displacement={displacement} "
@@ -527,20 +557,7 @@ def check_origins(args):
             print(f"{len(offsets)} rows: {len(names)} names at {offset}, four routes match nm")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cerune", required=True)
-    parser.add_argument("--symnexa", required=True)
-    parser.add_argument("--clang", default="clang")
-    parser.add_argument("--objcopy", default="objcopy")
-    parser.add_argument("--nm", default="nm")
-    parser.add_argument("--sashimi-objects", type=Path, help="directory with Sashimi first.o and second.o")
-    args = parser.parse_args()
-    check_plt32(args, args.sashimi_objects)
-    check_origins(args)
-    check_names(args)
-    check_string_table(args)
-    check_file_reads(args)
+def check_apply(args, saved):
     for case, defines, main_offset, field, displacement in [
         ("forward", [], 1, 2, 2),
         ("backward", ["-DBACKWARD"], 2, 3, -7),
@@ -556,7 +573,32 @@ def main():
             obj = root / "input.o"
             assemble(args, "input.S", defines, obj)
             errors = ("32-bit relocation overflow", "PC32 overflow") if displacement is None else None
-            compare(args, root, case, [obj], "apply.ceru", "anchor", main_offset, field, displacement, errors)
+            compare(args, root, case, [obj], "apply.ceru", "anchor", main_offset, field, displacement, errors,
+                    saved=saved)
+
+    if saved:
+        print("apply: saved IR and VM matched all eight cases")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cerune", required=True)
+    parser.add_argument("--symnexa", required=True)
+    parser.add_argument("--clang", default="clang")
+    parser.add_argument("--objcopy", default="objcopy")
+    parser.add_argument("--nm", default="nm")
+    parser.add_argument("--sashimi-objects", type=Path, help="directory with Sashimi first.o and second.o")
+    parser.add_argument("--saved-apply", action="store_true",
+                        help="also compare saved IR and VM for apply with a development build of Cerune")
+    args = parser.parse_args()
+    check_plt32(args, args.sashimi_objects)
+    check_origins(args)
+    check_names(args)
+    check_string_table(args)
+    check_file_reads(args)
+    with tempfile.TemporaryDirectory(prefix="symnexa-apply-") as tmp:
+        saved = build_apply_images(args, Path(tmp)) if args.saved_apply else ()
+        check_apply(args, saved)
 
     missing = ("unresolved symbol answer", f"unresolved symbol\n{list(b'answer')}")
     duplicate = ("duplicate global symbol: shared", f"duplicate global symbol\n{list(b'shared')}")
