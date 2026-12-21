@@ -31,27 +31,34 @@ def rx_segment(image):
     return entry, rx, image[offset:offset + size]
 
 
-def build_images(args, directory, target):
+def project_digest(args, target):
     project = HERE.parents[1]
     manifest = project / "Cerune.toml"
     plan = subprocess.check_output([args.cerune, "project", "plan", target,
                                     "--manifest", manifest, "--json"], timeout=30)
     grants = json.loads(plan)["run_permissions"]
     digest = grants.pop("sha256")
-    inputs, output = {
-        "apply": (["input.o"], "text.bin"),
-        "pair": (["first.o", "second.o"], "text.bin"),
-        "pair-exec": (["first.o", "second.o"], "pair.elf"),
+    inputs, outputs = {
+        "origins": (["input.o"], []),
+        "apply": (["input.o"], ["text.bin"]),
+        "pair": (["first.o", "second.o"], ["text.bin"]),
+        "pair-exec": (["first.o", "second.o"], ["pair.elf"]),
     }[target]
-    if grants != {"file-create": [output], "file-read": inputs,
+    if grants != {"file-create": outputs, "file-read": inputs,
                   "process-targets": [], "tcp-targets": []}:
         raise RuntimeError(f"{target}: unexpected permissions")
+    return digest
 
+
+def build_images(args, directory, target, *, limits=()):
+    project = HERE.parents[1]
+    manifest = project / "Cerune.toml"
+    digest = project_digest(args, target)
     commands = {}
     for fmt in ("ir", "vm"):
         image = directory / f"{target}.{fmt}"
         subprocess.run([args.cerune, "project", "build", fmt, target, "--manifest", manifest,
-                        "--allow-read", project, "--include-sources", "-o", image], check=True, timeout=60)
+                        "--allow-read", project, "--include-sources", *limits, "-o", image], check=True, timeout=60)
         commands[f"saved-{fmt}"] = [args.cerune, "run-image", fmt, image, "--manifest", manifest,
                                     "--target", target, "--permissions-sha256", digest]
     return commands
@@ -369,7 +376,7 @@ def check_coff_origins(args, source, obj, verify, reject_link):
                         *flags, "-o", obj], check=True)
         pos, aliases, stats = origin_reference(args.nm, obj, bool(flags))
         verify(f"COFF {label}", [str(pos)], [*aliases, stats])
-        print(f"COFF {label}: {len(aliases)} names at {pos}, four routes match nm")
+        print(f"COFF {label}: {len(aliases)} names at {pos}, routes match nm")
     reject_link("expected x86-64 little-endian ET_REL")
     raw = obj.read_bytes()
     table, count = struct.unpack_from("<II", raw, 8)
@@ -410,11 +417,9 @@ def check_coff_origins(args, source, obj, verify, reject_link):
 def check_origins(args):
     project = HERE.parents[1]
     manifest = project / "Cerune.toml"
-    plan = json.loads(subprocess.check_output(
-        [args.cerune, "project", "plan", "origins", "--manifest", manifest, "--json"]))
-    grants = plan["run_permissions"]
-    if grants["file-read"] != ["input.o"] or any(grants[key] for key in ("file-create", "process-targets", "tcp-targets")):
-        raise RuntimeError("expected read-only access to input.o")
+    digest = project_digest(args, "origins")
+    saved = {}
+    checked = 0
 
     with tempfile.TemporaryDirectory(prefix="symnexa-origins-") as tmp:
         root = Path(tmp)
@@ -425,13 +430,27 @@ def check_origins(args):
         obj = files / "input.o"
 
         def verify(case, options, expected, *, heap=None, failure=None):
+            nonlocal checked
             reference = None
+            events = None
             limits = [] if heap is None else ["--array-heap-limit", str(heap)]
             before = obj.read_bytes()
-            for route in ("hir", "mir", "ssa", "vm"):
-                run = subprocess.run([args.cerune, "project", "run", "origins", "--manifest", manifest,
-                                      "--allow-read", project, "--route", route, "--permissions-sha256", grants["sha256"],
-                                      "--file-root", files, *limits, "--", *options],
+            routes = {
+                route: [args.cerune, "project", "run", "origins", "--manifest", manifest,
+                        "--allow-read", project, "--route", route, "--permissions-sha256", digest, *limits]
+                for route in ("hir", "mir", "ssa", "vm")
+            }
+            if args.saved_origins:
+                # The array limit belongs to the saved program, not the replay command.
+                if heap not in saved:
+                    directory = root / f"images-{heap}"
+                    directory.mkdir()
+                    saved[heap] = build_images(args, directory, "origins", limits=limits)
+                routes.update(saved[heap])
+            for route, command in routes.items():
+                trace = root / f"{checked}-{route}.jsonl"
+                flags = ["--trace", trace] if args.saved_origins else []
+                run = subprocess.run([*command, "--file-root", files, *flags, "--", *options],
                                      capture_output=True, text=True, timeout=60)
                 if run.stdout.splitlines() != expected or run.returncode != int(failure is not None):
                     raise RuntimeError(f"{case}/{route}: expected {expected}, got {run}")
@@ -448,8 +467,15 @@ def check_origins(args):
                             or (reference is not None and diagnostic != reference)):
                         raise RuntimeError(f"{case}/{route}: unexpected stop {run.stderr}")
                     reference = diagnostic
+                if args.saved_origins:
+                    current = trace.read_bytes()
+                    if not current or (events is not None and current != events):
+                        raise RuntimeError(f"{case}/{route}: execution trace differs from HIR")
+                    events = current
+                    trace.unlink()
                 if list(files.iterdir()) != [obj] or obj.read_bytes() != before:
                     raise RuntimeError(f"{case}/{route}: changed input directory")
+            checked += 1
 
         for label, flags in [("plain", []), ("ssa", ["--ssa", "--annotate-origins"]),
                              ("mir", ["--annotate-origins"])]:
@@ -458,7 +484,7 @@ def check_origins(args):
                             *flags, "-o", obj], check=True)
             offset, names, summary = origin_reference(args.nm, obj, bool(flags))
             verify(label, [str(offset)], [*names, summary])
-            print(f"{label}: {len(names)} names at {offset}, four routes match nm")
+            print(f"{label}: {len(names)} names at {offset}, routes match nm")
 
         raw = obj.read_bytes()
         verify("exact read", ["--max-bytes", str(len(raw))], [summary])
@@ -552,7 +578,7 @@ def check_origins(args):
             raise RuntimeError("link changed the order or offset of local labels")
         verify("after link", [str(pos)], [*aliases, stats])
         reject_link("expected x86-64 little-endian ET_REL")
-        print(f"linked: {len(names)} labels at text+{pos}, four routes match nm before and after")
+        print(f"linked: {len(names)} labels at text+{pos}, routes match nm before and after")
 
         table = struct.unpack_from("<Q", linked, 40)[0]
         count = struct.unpack_from("<H", linked, 60)[0]
@@ -586,7 +612,11 @@ def check_origins(args):
             # 512 KiB is reserved for input. A table with one i64 per byte
             # of the 4096-byte text would exceed the 16 KiB left for arrays.
             verify(f"{len(offsets)} rows", [str(offset)], [*names, summary], heap=528 * 1024)
-            print(f"{len(offsets)} rows: {len(names)} names at {offset}, four routes match nm")
+            print(f"{len(offsets)} rows: {len(names)} names at {offset}, routes match nm")
+
+        if args.saved_origins:
+            print(f"origins: {checked} cases matched outputs and traces on six routes, "
+                  f"{len(saved)} array limits")
 
 
 def check_apply(args, saved):
@@ -624,6 +654,8 @@ def main():
                         help="also compare saved IR and VM for apply with a development build of Cerune")
     parser.add_argument("--saved-pair", action="store_true",
                         help="also compare saved IR and VM for pair and pair-exec")
+    parser.add_argument("--saved-origins", action="store_true",
+                        help="also compare saved IR and VM for origins with each array limit")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="symnexa-images-") as tmp:
         directory = Path(tmp)

@@ -86,6 +86,18 @@ Sashimi が生成する通常の AMD64 COFF が対象です。最初の実行用
 
 [比較試験](compare.py) は出自なし・MIR・SSA の Object に対し、`nm -p -P input.o` と4経路の集計と表示順を照合します。例えば `print(7 * 8);` の位置は、手元の Cerune 開発版で Linux 向けが `-- 3264`、Windows 向けが `-- 3273` でした。どちらも上の3つの名前を返します。
 
+### 保存したアプリで出自を確認する
+
+[Cerune #642](https://github.com/Cerune-Lang/Cerune/pull/642) の開発版を使い、リポジトリのルートで次のコマンドを実行します。[実行に必要なツール](#実行する)を先に用意してください。
+
+```sh
+python3 examples/pc32/compare.py --cerune /path/to/cerune --symnexa target/debug/symnexa --saved-origins
+```
+
+`origins` に許可する操作は `input.o` の読取りだけです。試験は配列に使える容量ごとに IR と VM を保存し、同じ設定の入力で再利用します。既定値のほか、64 KiB で予約失敗、528 KiB で同じ位置を指す多数の名前を検証します。
+
+HIR・MIR・SSA・VM と保存後の IR・VM で、同じ入力の表示と実行記録を照合します。ELF と COFF の名前は `nm`、リンク後のアドレスは Rust 版の出力でも確かめます。読取りが止まった場合は、理由、読んだバイト数、ノード番号、ソース位置まで比べます。`--saved-apply` と `--saved-pair` も併用できます。
+
 ### リンク後の同じ位置を調べる
 
 Symnexa が生成した実行ファイルも、読取り用ディレクトリに `input.o` という名前で置いて `origins` に渡せます。`ET_REL` のシンボル値は入力セクション内の位置です。`ET_EXEC` では仮想アドレスから `.text` の開始アドレスを引きます。複数の入力をリンクした場合は、[配置による移動量](../../docs/design/linking.ja.md) を加えた位置を指定します。

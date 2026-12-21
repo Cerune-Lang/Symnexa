@@ -86,6 +86,18 @@ The reader handles ordinary AMD64 COFF emitted by Sashimi. It expects two or thr
 
 The [comparison](compare.py) checks totals and display order against `nm -p -P input.o` on four routes for plain objects and objects with MIR or SSA annotations. For `print(7 * 8);`, a local Cerune development build gave the three names above at `-- 3264` for Linux and `-- 3273` for Windows.
 
+### Inspect origins with a saved application
+
+Use the development compiler from [Cerune #642](https://github.com/Cerune-Lang/Cerune/pull/642). Prepare the tools listed in the [instructions below](#run-the-comparison) and run this command at the repository root.
+
+```sh
+python3 examples/pc32/compare.py --cerune /path/to/cerune --symnexa target/debug/symnexa --saved-origins
+```
+
+The only permission for `origins` is reading `input.o`. The test builds one IR and VM image pair for each array heap limit and reuses it for inputs with that setting. Alongside the default, it uses 64 KiB to exercise a failed reservation and 528 KiB for many names at the same position.
+
+For each input the test compares output and traces across HIR, MIR, SSA, VM and the two saved programs. It checks ELF and COFF names against `nm` and inspects addresses after linking with the Rust linker. A stopped read must report the same reason, byte count, node ID and source location. You can include `--saved-apply` and `--saved-pair` in the same command.
+
 ### Inspect a position after linking
 
 Place a Symnexa executable in the read directory as `input.o` and run the same `origins` command. An `ET_REL` symbol value is an offset in the input section. For `ET_EXEC`, the reader subtracts the start of `.text` from the virtual address. For multiple inputs, include the [placement offset](../../docs/design/linking.en.md) in the requested position.
