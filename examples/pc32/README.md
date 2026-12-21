@@ -202,3 +202,20 @@ python3 examples/pc32/compare.py --cerune /path/to/cerune --symnexa target/debug
 [比較試験](compare.py)はケースごとに入力オブジェクトを組み立て、Rust版とCeruneのHIR・MIR・SSA・VMに同じバイトを渡します。Rust版の `ET_EXEC` から入口と `.text` を取り出し、Ceruneの表示と保存内容に照合します。`nm -P` でRust版の `anchor` のアドレスを読み、書込み位置・変位・加数から得られる値とも照合します。桁あふれの3例では、32ビットの上限・下限と、セクション間の距離を加えると初めて上限を超える入力を試します。Rust版はエラー終了し、Ceruneの例は `PC32 overflow` を表示して保存前に戻ります。
 
 [Cerune の開発版](https://github.com/Cerune-Lang/Cerune/commit/f67b6feb63dfe82cad72509915ca71d2e9041292)で保存後の実行も試すには、上のコマンドの末尾に `--saved-apply` を加えます。試験は `apply` の権限が `input.o` の読取りと `text.bin` の新規保存だけであることを確かめ、IR と VM のファイルを一度ずつ作ります。各ファイルを読み戻し、成功する5例で入口・変位・全バイトを、桁あふれの3例で表示と出力ファイルが作られなかったことを確認します。
+
+## 2個の Object を保存したアプリでリンクする
+
+[Cerune #641](https://github.com/Cerune-Lang/Cerune/pull/641) の開発版では、`--saved-pair` を加えると、`pair` と `pair-exec` をそれぞれ IR と VM に一度ずつ保存し、入力を変えて繰り返し使えます。
+
+```sh
+python3 examples/pc32/compare.py --cerune /path/to/cerune --symnexa target/debug/symnexa --saved-pair
+```
+
+| アプリ | 読み込むファイル | 新しく作るファイル | 照合する内容 |
+| --- | --- | --- | --- |
+| `pair` | `first.o`、`second.o` | `text.bin` | 入口、変位、再配置後の機械語 |
+| `pair-exec` | 同じ2個 | `pair.elf` | Rust 版の入口と実行用セグメント、Cerune の HIR で作った ELF の全バイト |
+
+4通りのソース実行と2通りの再生で、アプリごとに表示と実行記録を比べます。入力順、未定義の名前、重複した名前、不正な UTF-8 など18例を試します。たとえば、コード以外にも配置すべきデータがある例では、`pair` は機械語を保存し、`pair-exec` は理由を表示して ELF を作る前に戻ります。
+
+[Sashimi の試験](https://github.com/Cerune-Lang/Sashimi/blob/fa6c0057bce3e8aa577b39b155ad4f11ac5a7778/scripts/check-object-pair.sh)が作った2個を使うときは、`--sashimi-objects` に結果の `hir` ディレクトリを指定します。`--saved-apply` も同時に指定できます。

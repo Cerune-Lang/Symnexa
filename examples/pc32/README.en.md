@@ -202,3 +202,20 @@ python3 examples/pc32/compare.py --cerune /path/to/cerune --symnexa target/debug
 The [comparison](compare.py) assembles one or two objects per case and feeds identical bytes to the Rust linker and the Cerune HIR, MIR, SSA and VM executors. It extracts the entry and the entire `.text` from the Rust `ET_EXEC` and compares them with the printed entry and the saved bytes. It reads the Rust address of `anchor` with `nm -P` and checks it against the patch location, displacement and addend. Three more inputs cover signed 32-bit overflow, underflow, and a value that overflows only after adding the distance between sections. Rust exits with an error and the Cerune example prints `PC32 overflow` and returns before saving.
 
 With this [development build of Cerune](https://github.com/Cerune-Lang/Cerune/commit/f67b6feb63dfe82cad72509915ca71d2e9041292), append `--saved-apply` to the command above to test execution from saved files. The test checks that `apply` may only read `input.o` and create `text.bin`, then builds one IR image and one VM image. For each image it compares the entry, displacement and every output byte on five successful inputs. On three overflow inputs it checks the message and verifies that the output file is absent.
+
+## Link two objects with saved applications
+
+With the development compiler from [Cerune #641](https://github.com/Cerune-Lang/Cerune/pull/641), add `--saved-pair` to build one IR image and one VM image for each of `pair` and `pair-exec`. The test reuses the same images across inputs.
+
+```sh
+python3 examples/pc32/compare.py --cerune /path/to/cerune --symnexa target/debug/symnexa --saved-pair
+```
+
+| Application | Files read | File created | What the test compares |
+| --- | --- | --- | --- |
+| `pair` | `first.o`, `second.o` | `text.bin` | Entry, displacement and relocated instructions |
+| `pair-exec` | The same two objects | `pair.elf` | Entry and executable segment against the Rust linker, every ELF byte against Cerune HIR |
+
+For each application, the test compares output and traces across four source routes and two replay routes. The 18 cases cover input order, undefined and duplicate names, invalid UTF-8 and other inputs. For example, when the image would require an additional data segment, `pair` saves the instructions and `pair-exec` explains why it returned before creating an ELF file.
+
+To use the two objects produced by the [Sashimi test](https://github.com/Cerune-Lang/Sashimi/blob/fa6c0057bce3e8aa577b39b155ad4f11ac5a7778/scripts/check-object-pair.sh), pass the resulting `hir` directory to `--sashimi-objects`. You can include `--saved-apply` in the same invocation.
