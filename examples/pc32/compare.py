@@ -449,7 +449,11 @@ def check_origins(args):
                 routes.update(saved[heap])
             for route, command in routes.items():
                 trace = root / f"{checked}-{route}.jsonl"
-                flags = ["--trace", trace] if args.saved_origins else []
+                flags = []
+                if args.saved_origins:
+                    # Reading the annotated tables can exceed the CLI default of 4096 events.
+                    flags = ["--trace", trace, "--trace-event-limit", "65536",
+                             "--trace-byte-limit", "16777216"]
                 run = subprocess.run([*command, "--file-root", files, *flags, "--", *options],
                                      capture_output=True, text=True, timeout=60)
                 if run.stdout.splitlines() != expected or run.returncode != int(failure is not None):
@@ -469,7 +473,10 @@ def check_origins(args):
                     reference = diagnostic
                 if args.saved_origins:
                     current = trace.read_bytes()
-                    if not current or (events is not None and current != events):
+                    end = json.loads(current.rstrip().rsplit(b"\n", 1)[-1])
+                    if end.get("event") != "end" or end.get("status") != "complete":
+                        raise RuntimeError(f"{case}/{route}: incomplete trace: {end.get('status')}")
+                    if events is not None and current != events:
                         raise RuntimeError(f"{case}/{route}: execution trace differs from HIR")
                     events = current
                     trace.unlink()

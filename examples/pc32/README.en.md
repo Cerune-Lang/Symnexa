@@ -96,7 +96,7 @@ python3 examples/pc32/compare.py --cerune /path/to/cerune --symnexa target/debug
 
 The only permission for `origins` is reading `input.o`. The test builds one IR and VM image pair for each array heap limit and reuses it for inputs with that setting. Alongside the default, it uses 64 KiB to exercise a failed reservation and 528 KiB for many names at the same position.
 
-For each input the test compares output and traces across HIR, MIR, SSA, VM and the two saved programs. It checks ELF and COFF names against `nm` and inspects addresses after linking with the Rust linker. A stopped read must report the same reason, byte count, node ID and source location. You can include `--saved-apply` and `--saved-pair` in the same command.
+For each input the test compares output and traces across HIR, MIR, SSA, VM and the two saved programs. Reading the origin tables can exceed the default of 4,096 events. The test allows up to 65,536 events and 16 MiB per trace and requires a final status of `complete`. It checks ELF and COFF names against `nm` and inspects addresses after linking with the Rust linker. A stopped read must report the same reason, byte count, node ID and source location. You can include `--saved-apply` and `--saved-pair` in the same command.
 
 ### Inspect a position after linking
 
