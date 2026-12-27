@@ -51,9 +51,7 @@ Segments with different permissions must not share a 4 KiB page. ELF's `p_offset
 
 ## Limine data
 
-The LiseOS linker script currently emits request start/end markers and base revision 3 using `QUAD` directives. Symnexa will need to produce equivalent data or accept those bytes from Cerune-generated inputs.
-
-Limine-specific data should be selected explicitly for the LiseOS use case, not inserted into every ELF output.
+The LiseOS linker script uses `QUAD` to emit the start and end markers and base revision 3. Symnexa writes the same nine little-endian words from [LIMINE_REQUESTS](../../src/link.rs) to `.limine_requests` for `link --liseos`.
 
 ## Verification
 

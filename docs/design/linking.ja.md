@@ -51,9 +51,7 @@ LiseOSの現行`linker.ld`は`.text`に読み取り・実行、`.rodata`に読�
 
 ## Limine用データ
 
-LiseOSでは現状、`linker.ld`の`QUAD`でLimineリクエスト開始・終了マーカーとbase revision 3の値を書いています。Symnexaでは同じ値を生成できるようにするか、Cerune側から入力する方式を用意する必要があります。
-
-リンカ固有の値を無条件で全ELFに追加せず、LiseOS用の指定に限定します。
+LiseOS の `linker.ld` は `QUAD` で開始・終了マーカーと base revision 3 を出力します。Symnexa は `link --liseos` で同じ 9 個の値を [LIMINE_REQUESTS](../../src/link.rs) からリトルエンディアンで `.limine_requests` に書き込みます。
 
 ## 実装時の確認
 

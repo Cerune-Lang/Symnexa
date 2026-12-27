@@ -38,10 +38,17 @@ jobs:
       - name: Build Cerune object and reference ELF
         working-directory: LiseOS
         run: bash scripts/build.sh
+      - name: Install Cerune for the kernel comparison
+        uses: Cerune-Lang/setup-cerune@24c96657c764d3f2a61749d9f3815464ad10cae2
+        with:
+          version: '0.12.0'
       - name: Link with Symnexa
         run: |
+          cp LiseOS/build/liseos.elf LiseOS/build/lld.elf
           cargo run --locked --manifest-path Symnexa/Cargo.toml -- link --liseos -o LiseOS/build/liseos.elf LiseOS/build/kernel.o
           python3 LiseOS/scripts/audit_elf.py --kernel LiseOS/build/liseos.elf
+      - name: Compare ld.lld and Symnexa code and entry offsets on four Cerune routes
+        run: python3 -B Symnexa/examples/pc32/compare_kernel.py --build LiseOS/build
       - name: Build Symnexa boot ISO and verify QEMU entry
         working-directory: LiseOS
         run: bash ../Symnexa/scripts/liseos-smoke.sh

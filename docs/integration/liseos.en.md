@@ -1,54 +1,37 @@
-# LiseOS integration
+# Compare two linkers on the LiseOS kernel
 
 [日本語](liseos.ja.md) · [Documentation](../README.md)
 
-The first use case for Symnexa is [LiseOS](https://github.com/Cerune-Lang/LiseOS). **LiseOS currently uses `ld.lld`; Symnexa is not implemented yet.**
+[LiseOS](https://github.com/Cerune-Lang/LiseOS) uses `ld.lld` for its usual build. Symnexa CI links the same `kernel.o` with its Rust linker, [compares the executables in Cerune](../../examples/pc32/kernel_code.ceru), then boots the Symnexa output in QEMU and checks that GDB reaches `main`.
 
-## Current build
+## What to compare
 
-```text
-kernel/main.ceru
-       ↓
-tools/object-builder (host Rust)
-       ↓
-build/kernel.o
-       ↓
-ld.lld -T linker.ld
-       ↓
-build/liseos.elf
-       ↓
-Limine → QEMU
-```
+We built the loop in [LiseOS 62f8461](https://github.com/Cerune-Lang/LiseOS/tree/62f84619cc413decc2232e8d6214e10a5566d276) with Cerune v0.12.0 on Windows.
 
-The Rust object builder calls Cerune's `compile_to_native_object`. It is a host build utility, not kernel code.
+| Linker | Start of code | Entry address | Entry offset in bytes |
+| --- | --- | --- | ---: |
+| ld.lld | `0xffffffff80000000` | `0xffffffff80000050` | 80 |
+| Symnexa | `0xffffffff80001000` | `0xffffffff80001050` | 80 |
 
-## Required linker settings
+[Symnexa](../../src/link.rs) reserves the first 4 KiB for headers and starts the code on the next page. All 117 bytes of code matched in this example. For programs with embedded absolute addresses, check relocation calculations and their targets as well.
 
-From the current [linker.ld](https://github.com/Cerune-Lang/LiseOS/blob/main/linker.ld):
+## Run the comparison
 
-| Property | Value |
-| --- | --- |
-| Output | x86-64 ELF64 executable |
-| Entry | `main` |
-| Virtual base | `0xffffffff80000000` |
-| Segments | RX, R, RW `PT_LOAD` |
-| Pages | Separate load permissions at 4 KiB intervals |
-| Limine | Request start/end markers, base revision 3 |
-| Linking | Static; unresolved symbols are errors |
-
-The existing linker script also writes the Limine markers directly. A Symnexa replacement must preserve them.
-
-## Verification
-
-Run the established checks in the LiseOS repository:
+Install the [LiseOS build tools](https://github.com/Cerune-Lang/LiseOS/blob/main/README.en.md) and Cerune v0.12.0 on Linux or WSL. Place both repositories in the same parent directory and run these commands in Symnexa. Save any previous LiseOS build artifacts you want to keep before reusing its `build` directory.
 
 ```sh
-bash scripts/iso.sh
-bash scripts/smoke-qemu.sh
+bash ../LiseOS/scripts/build.sh
+cp ../LiseOS/build/liseos.elf ../LiseOS/build/lld.elf
+cargo run --locked -- link --liseos -o ../LiseOS/build/liseos.elf ../LiseOS/build/kernel.o
+python3 ../LiseOS/scripts/audit_elf.py --kernel ../LiseOS/build/liseos.elf
+python3 -B examples/pc32/compare_kernel.py --build ../LiseOS/build
+bash scripts/liseos-smoke.sh
 ```
 
-`scripts/audit_elf.py` verifies the ELF file, symbols, entry, and Limine markers. QEMU/GDB verifies the Cerune `main` is reached.
+The [test](../../examples/pc32/compare_kernel.py) reads the executable segment from the program headers. Cerune reads code via the section table. The test covers the current kernel with one executable section occupying the executable segment. The app has read access to copies of `lld.elf` and `liseos.elf`. It checks the original pair, an entry immediately past the code, a change to the last code byte and a truncated file on HIR, MIR, SSA and VM.
 
-Only switch LiseOS to Symnexa after its ELF passes those checks. Keep the `ld.lld` path available for comparison and recovery.
+Each input is limited to 65,536 bytes. To compare saved IR and VM images with a development compiler, add `--cerune <executable> --saved` to the comparison command.
+
+The [boot test](../../scripts/liseos-smoke.sh) puts the Symnexa executable directly into the ISO. Run `bash scripts/iso.sh` in LiseOS to restore its usual build.
 
 [Linker implementation](../design/linking.en.md)

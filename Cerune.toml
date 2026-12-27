@@ -38,3 +38,11 @@ entry = "examples/pc32/section_test.ceru"
 [targets.name-test]
 kind = "test"
 entry = "examples/pc32/name_test.ceru"
+
+[targets.kernel-code]
+kind = "application"
+entry = "examples/pc32/kernel_code.ceru"
+
+[targets.entry-test]
+kind = "test"
+entry = "examples/pc32/entry_test.ceru"
