@@ -1,0 +1,15 @@
+import "lib/entry.ceru" as entry;
+import "std:fs::bytes" as fs;
+import "std:option" as opt;
+
+fn main() -> void {
+    reference: = fs::read_bytes("lld.elf", 65536);
+    candidate: = fs::read_bytes("liseos.elf", 65536);
+    opt::Option::<entry::Code>::Some { value: a } = entry::inspect(borrow reference) else {
+        print("invalid lld.elf"); return;
+    };
+    opt::Option::<entry::Code>::Some { value: b } = entry::inspect(borrow candidate) else {
+        print("invalid liseos.elf"); return;
+    };
+    print(entry::compare(borrow reference[a.start..a.end], a.entry, borrow candidate[b.start..b.end], b.entry));
+}

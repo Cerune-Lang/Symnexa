@@ -40,6 +40,7 @@ def project_digest(args, target):
     digest = grants.pop("sha256")
     inputs, outputs = {
         "origins": (["input.o"], []),
+        "kernel-code": (["liseos.elf", "lld.elf"], []),
         "apply": (["input.o"], ["text.bin"]),
         "pair": (["first.o", "second.o"], ["text.bin"]),
         "pair-exec": (["first.o", "second.o"], ["pair.elf"]),

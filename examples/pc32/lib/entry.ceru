@@ -1,0 +1,43 @@
+import "elf.ceru" as elf;
+import "std:bytes" as bytes;
+import "std:option" as opt;
+
+// File range of the executable section and entry offset relative to its first byte.
+pub type Code { start: i64, end: i64, entry: u64 }
+
+pub fn inspect(borrow data: [u8]) -> opt::Option<Code> {
+    kind: u64 = bytes::read_le(borrow data, 16, 2)?;
+    if kind != 2 { return opt::Option::<Code>::None {}; }
+    elf::Inspection::Valid { object: obj } = elf::inspect_tables(borrow data) else {
+        return opt::Option::<Code>::None {};
+    };
+    address: u64 = bytes::read_le(borrow data, 24, 8)?;
+    if address < obj.text_base || address - obj.text_base >= obj.text.size {
+        return opt::Option::<Code>::None {};
+    }
+    // inspect_tables checked the file range before converting offsets to indices.
+    return opt::Option::<Code>::Some { value: Code {
+        start: i64(obj.text.offset), end: i64(obj.text.offset + obj.text.size),
+        entry: address - obj.text_base
+    } };
+}
+
+pub enum Comparison {
+    Same { entry: u64, size: i64 },
+    EntryMismatch { expected: u64, actual: u64 },
+    SizeMismatch { expected: i64, actual: i64 },
+    ByteMismatch { offset: i64 }
+}
+
+pub fn compare(borrow first: [u8], left: u64, borrow second: [u8], right: u64) -> Comparison {
+    if left != right {
+        return Comparison::EntryMismatch { expected: left, actual: right };
+    }
+    if array_len(first) != array_len(second) {
+        return Comparison::SizeMismatch { expected: array_len(first), actual: array_len(second) };
+    }
+    for (mut i: i64 = 0; i < array_len(first); i = i + 1) {
+        if first[i] != second[i] { return Comparison::ByteMismatch { offset: i }; }
+    }
+    return Comparison::Same { entry: left, size: array_len(first) };
+}

@@ -14,3 +14,6 @@ file-create = ["text.bin"]
 [run.pair-exec]
 file-read = ["first.o", "second.o"]
 file-create = ["pair.elf"]
+
+[run.kernel-code]
+file-read = ["liseos.elf", "lld.elf"]

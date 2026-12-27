@@ -22,3 +22,10 @@ array_heap_limit = 0
 [tests.names.expect]
 termination = "normal"
 stdout = "[1, 1]\n[2, 6]\n[4, 6]\nmissing\nmissing\nmissing\nmissing\n[1, 1]\n"
+
+[tests.entry]
+target = "entry-test"
+routes = ["hir", "mir", "ssa", "vm"]
+[tests.entry.expect]
+termination = "normal"
+stdout = "Same{entry: 1, size: 2}\nEntryMismatch{expected: 0, actual: 1}\nSizeMismatch{expected: 4, actual: 3}\nByteMismatch{offset: 2}\nNone{}\n"
