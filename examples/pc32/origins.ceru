@@ -13,6 +13,9 @@ type Report {
     positions: i64, shared: i64, max_at_one: i64
 }
 
+// Count positions once, even when several labels of the same kind coincide.
+type PositionKinds { source_only: i64, mir_only: i64, both: i64 }
+
 // Cerune labels use ASCII identifiers. Only print such names from the input.
 fn identifier(borrow name: [u8]) -> bool {
     for (c: u8 in borrow name) {
@@ -50,7 +53,7 @@ fn row(borrow data: [u8], tables: Tables, index: u64) -> opt::Option<Row> {
     }
 }
 
-fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64) -> void {
+fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64, by_kind: bool) -> void {
     size: = i64(code.size);
     if wanted > size { print("offset outside text"); return; }
     source_prefix: = text::to_bytes("cerune_origin_n");
@@ -62,6 +65,10 @@ fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64
         width = width + 1;
         mask = (mask << 1) | 1;
     }
+    // The two optional bits above the count record which kinds have appeared.
+    source_bit: u64 = mask + 1;
+    mir_bit: u64 = source_bit << 1;
+    if by_kind { width = width + 2; }
     per_word: = 64 / width;
     // Include the label just past the last byte, even at a word boundary.
     mut hits: [u64] = array_repeat::<u64>(0, size / per_word + 1);
@@ -72,6 +79,8 @@ fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64
     mut mir: = 0;
     mut origin_bytes: = 0;
     mut positions: = 0;
+    mut source_positions: = 0;
+    mut mir_positions: = 0;
     mut shared: = 0;
     mut peak: = 0;
     for (mut i: = 0; i < count; i = i + 1) {
@@ -85,12 +94,15 @@ fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64
         if sym.value < code.base || sym.value - code.base > code.size {
             print("symbol outside text"); return;
         }
+        mut kind_bit: u64 = 0;
         if length > array_len(source_prefix) && bytes::starts_with(borrow data[span.start..span.end], borrow source_prefix) {
             digit: = data[span.start + array_len(source_prefix)];
             if digit < 48 || digit > 57 { continue; }
             source = source + 1;
+            kind_bit = source_bit;
         } else if length > array_len(mir_prefix) && bytes::starts_with(borrow data[span.start..span.end], borrow mir_prefix) {
             mir = mir + 1;
+            kind_bit = mir_bit;
         } else { continue; }
         if !identifier(borrow data[span.start..span.end]) { print("invalid origin name"); return; }
         origin_bytes = origin_bytes + length;
@@ -99,7 +111,15 @@ fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64
         shift: = u64((pos - word * per_word) * width);
         // At most count rows can increment this field, so the addition
         // cannot carry into the next field, even when bit 63 is in use.
-        updated: = hits[word] + (1u64 << shift);
+        mut updated: = hits[word] + (1u64 << shift);
+        if by_kind {
+            bit: = kind_bit << shift;
+            if (updated & bit) == 0 {
+                updated = updated | bit;
+                if kind_bit == source_bit { source_positions = source_positions + 1; }
+                else { mir_positions = mir_positions + 1; }
+            }
+        }
         hits[word] = updated;
         n: = i64((updated >> shift) & mask);
         if n == 1 { positions = positions + 1; }
@@ -117,6 +137,11 @@ fn report(borrow data: [u8], tables: Tables, code: Code, count: i64, wanted: i64
             print("invalid origin name"); return;
         };
         print(name);
+    }
+    if by_kind {
+        // Each position belongs to at least one kind. Only mixed positions count twice.
+        print(PositionKinds { source_only: positions - mir_positions, mir_only: positions - source_positions,
+            both: source_positions + mir_positions - positions });
     }
     print(Report { symbols: count, name_bytes: names, source: source, mir: mir,
         origin_bytes: origin_bytes, positions: positions, shared: shared, max_at_one: peak });
@@ -141,6 +166,8 @@ fn main() -> void {
         limit = maximum;
         first = 2;
     }
+    by_kind: = argument(first) == "--by-kind";
+    if by_kind { first = first + 1; }
     mut wanted: = -1;
     if env::arg_count() > first {
         num::ParseI64::Value { value: n } = num::parse_i64(argument(first)) else {
@@ -155,7 +182,7 @@ fn main() -> void {
             print("invalid COFF tables"); return;
         };
         code: = Code { section: 1, base: 0, size: obj.text_size };
-        report(borrow data, Tables::Coff { object: obj }, code, i64(obj.count), wanted);
+        report(borrow data, Tables::Coff { object: obj }, code, i64(obj.count), wanted, by_kind);
         return;
     }
     match elf::inspect_tables(borrow data) {
@@ -163,7 +190,7 @@ fn main() -> void {
             count: = i64(obj.sym.size / 24);
             if count == 0 { print("missing null symbol"); return; }
             code: = Code { section: obj.text_index, base: obj.text_base, size: obj.text.size };
-            report(borrow data, Tables::Elf { entries: obj.sym, names: obj.names }, code, count - 1, wanted);
+            report(borrow data, Tables::Elf { entries: obj.sym, names: obj.names }, code, count - 1, wanted, by_kind);
         },
         elf::Inspection::Invalid { reason: why } => { print(why); },
     }
