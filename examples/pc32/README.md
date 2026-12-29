@@ -78,6 +78,26 @@ target/origins/program.exe --cerune-runtime-v1 --file-root target/inspect -- --m
 
 例えば [100万行の ELF](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7880781394) の `.text` は4,059,119バイトです。4,059,120か所の件数表に使う配列は10,824,320バイトです。ファイルを読むための配列と、指定した位置の名前を表示するための配列にも容量を確保してください。
 
+### ソース名と MIR 名が重なる位置を数える
+
+機械語の何か所からソースと MIR の両方をたどれるかを調べるには、`--by-kind` を付けます。上で作った `input.o` を使って実行します。
+
+```sh
+cerune project run origins --manifest Cerune.toml --allow-read . --permissions-sha256 <SHA-256> --file-root target/inspect -- --by-kind
+```
+
+Cerune v0.12.0 で上の Linux 向けの例を試すと、通常の集計の直前に次の1行が加わります。
+
+```text
+{source_only: 0, mir_only: 1, both: 12}
+```
+
+ソース名だけの位置が0か所、MIR 名だけの位置が1か所、両方の名前がある位置が12か所です。合計の13か所が `positions` です。例えば、同じ位置にソース名だけが2件あれば、`source_only` と `shared` がそれぞれ1増えます。その位置に MIR 名が加わると、`source_only` が1減り、`both` が1増えます。
+
+読取り上限と位置も指定するときは、末尾を `-- --max-bytes 65536 --by-kind 3264` にします。指定位置の名前に続けて、ファイル全体の内訳と通常の集計を表示します。
+
+`--by-kind` を付けると、各位置でソース名と MIR 名の有無を記録するために2ビットを追加します。上の100万行の例では1か所に22ビット、64ビットの1語に2か所分を使い、件数表は16,236,480バイトになります。
+
 ### Windows の Object を調べる
 
 上の例で `emit-obj` のターゲットを `x86_64-pc-windows-msvc` に変更します。新しい出力先に同じ名前の `input.o` を作り、`--file-root` にそのディレクトリを指定します。ファイルの先頭2バイトが `64 86` のとき、[COFF の読取り](lib/coff.ceru)を使います。

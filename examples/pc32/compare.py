@@ -345,18 +345,22 @@ def origin_reference(nm, obj, annotated, base=0):
     """nm -p keeps symbol order, including names sharing an offset."""
     rows = [line.split() for line in subprocess.check_output([nm, "-p", "-P", obj]).splitlines()]
     labels = {}
+    source_positions, mir_positions = set(), set()
     source = mir = length = 0
     for name, kind, *fields in rows:
         if kind.lower() != b"t":
             continue
-        if name.startswith(b"cerune_origin_n"):
+        offset = int(fields[0], 16) - base
+        if re.match(rb"cerune_origin_n[0-9]", name):
             source += 1
-        elif name.startswith(b"cerune_origin_mir_"):
+            source_positions.add(offset)
+        elif re.match(rb"cerune_origin_mir_.", name):
             mir += 1
+            mir_positions.add(offset)
         else:
             continue
         length += len(name)
-        labels.setdefault(int(fields[0], 16) - base, []).append(name.decode("ascii"))
+        labels.setdefault(offset, []).append(name.decode("ascii"))
     sizes = [len(names) for names in labels.values()]
     if annotated and (not source or not mir or max(sizes) < 2):
         raise RuntimeError("expected source and MIR labels, including a shared position")
@@ -366,7 +370,10 @@ def origin_reference(nm, obj, annotated, base=0):
     summary = (f"{{symbols: {len(rows)}, name_bytes: {sum(len(row[0]) for row in rows)}, "
                f"source: {source}, mir: {mir}, origin_bytes: {length}, positions: {len(labels)}, "
                f"shared: {sum(size > 1 for size in sizes)}, max_at_one: {max(sizes, default=0)}}}")
-    return position, labels.get(position, []), summary
+    kinds = (f"{{source_only: {len(source_positions - mir_positions)}, "
+             f"mir_only: {len(mir_positions - source_positions)}, "
+             f"both: {len(source_positions & mir_positions)}}}")
+    return position, labels.get(position, []), summary, kinds
 
 
 def check_coff_origins(args, source, obj, verify, reject_link):
@@ -375,8 +382,9 @@ def check_coff_origins(args, source, obj, verify, reject_link):
         obj.unlink(missing_ok=True)
         subprocess.run([args.cerune, "emit-obj", source, "--target", "x86_64-pc-windows-msvc",
                         *flags, "-o", obj], check=True)
-        pos, aliases, stats = origin_reference(args.nm, obj, bool(flags))
+        pos, aliases, stats, kinds = origin_reference(args.nm, obj, bool(flags))
         verify(f"COFF {label}", [str(pos)], [*aliases, stats])
+        verify(f"COFF {label} kinds", ["--by-kind", str(pos)], [*aliases, kinds, stats])
         print(f"COFF {label}: {len(aliases)} names at {pos}, routes match nm")
     reject_link("expected x86-64 little-endian ET_REL")
     raw = obj.read_bytes()
@@ -388,7 +396,7 @@ def check_coff_origins(args, source, obj, verify, reject_link):
     edited = bytearray(raw)
     edited[main:main + 8] = b"eightchr"
     obj.write_bytes(edited)
-    offset, names, summary = origin_reference(args.nm, obj, True)
+    offset, names, summary, _ = origin_reference(args.nm, obj, True)
     verify("COFF eight-byte name", [str(offset)], [*names, summary])
 
     # Corrupt a late alias to check that no earlier name reaches stdout on failure.
@@ -490,12 +498,16 @@ def check_origins(args):
             obj.unlink(missing_ok=True)
             subprocess.run([args.cerune, "emit-obj", source, "--target", "x86_64-unknown-linux-gnu",
                             *flags, "-o", obj], check=True)
-            offset, names, summary = origin_reference(args.nm, obj, bool(flags))
+            offset, names, summary, kinds = origin_reference(args.nm, obj, bool(flags))
             verify(label, [str(offset)], [*names, summary])
+            verify(f"{label} kinds", ["--by-kind"], [kinds, summary])
             print(f"{label}: {len(names)} names at {offset}, routes match nm")
 
         raw = obj.read_bytes()
         verify("exact read", ["--max-bytes", str(len(raw))], [summary])
+        verify("kinds with limit and offset", ["--max-bytes", str(len(raw)), "--by-kind", str(offset)],
+               [*names, kinds, summary])
+        verify("duplicate option", ["--by-kind", "--by-kind"], ["expected a decimal text offset"])
         verify("negative", ["-1"], ["expected a decimal text offset"])
         for value in ("0", "-1", "9223372036854775808"):
             verify(f"invalid size {value}", ["--max-bytes", value], ["expected a positive i64 for --max-bytes"])
@@ -525,6 +537,7 @@ def check_origins(args):
             raise RuntimeError("expected one copy of the selected name")
         obj.write_bytes(raw.replace(last + b"\0", last[:-1] + b"\n\0"))
         verify("invalid alias", [str(offset)], ["invalid origin name"])
+        verify("invalid alias with kinds", ["--by-kind", str(offset)], ["invalid origin name"])
         table = struct.unpack_from("<Q", raw, 40)[0]
         count = struct.unpack_from("<H", raw, 60)[0]
         sections = range(table, table + 64 * count, 64)
@@ -544,10 +557,11 @@ def check_origins(args):
                 aliases.append(row)
                 struct.pack_into("<Q", moved, row + 8, end)
         obj.write_bytes(moved)
-        position, all_names, stats = origin_reference(args.nm, obj, True)
+        position, all_names, stats, kinds = origin_reference(args.nm, obj, True)
         if position != end or len(all_names) <= 4 or len(all_names) != len(aliases):
             raise RuntimeError("expected more than four aliases at the end of the code")
         verify("shared end", [str(end)], [*all_names, stats])
+        verify("kinds at end", ["--by-kind"], [kinds, stats])
         struct.pack_into("<Q", moved, aliases[-1] + 8, end + 1)
         obj.write_bytes(moved)
         verify("past end", [str(end)], ["symbol outside text"])
@@ -570,10 +584,11 @@ def check_origins(args):
 
         # Two local labels share main's first byte. The linked values are high virtual addresses.
         assemble(args, "input.S", ["-DORIGINS"], obj)
-        pos, aliases, summary = origin_reference(args.nm, obj, True)
+        pos, aliases, summary, kinds = origin_reference(args.nm, obj, True)
         if pos != 1 or len(aliases) != 2:
             raise RuntimeError("expected both labels one byte into text")
         verify("before link", [str(pos)], [*aliases, summary])
+        verify("kinds before link", ["--by-kind"], [kinds, summary])
         image = root / "linked.elf"
         subprocess.run([args.symnexa, "link", "--liseos", "-o", image, obj], check=True)
         linked = image.read_bytes()
@@ -581,10 +596,11 @@ def check_origins(args):
         if entry != TEXT_BASE + pos or rx[3] != TEXT_BASE:
             raise RuntimeError("unexpected placement of main")
         obj.write_bytes(linked)
-        offset, names, stats = origin_reference(args.nm, obj, True, TEXT_BASE)
+        offset, names, stats, kinds = origin_reference(args.nm, obj, True, TEXT_BASE)
         if (offset, names) != (pos, aliases):
             raise RuntimeError("link changed the order or offset of local labels")
         verify("after link", [str(pos)], [*aliases, stats])
+        verify("kinds after link", ["--by-kind"], [kinds, stats])
         reject_link("expected x86-64 little-endian ET_REL")
         print(f"linked: {len(names)} labels at text+{pos}, routes match nm before and after")
 
@@ -604,22 +620,25 @@ def check_origins(args):
         # The symbol count chooses the field width. Fill the top field of a
         # word, cross to the next word and include the label at the text end.
         for offsets in ([15] * 15, [12] * 16, [0, 14, 15, 15, 16, 16, 16, 4096],
-                        [7] * 255, [6] * 8 + [7] * 247 + [8]):
+                        [0, 0, 1, 1] + [7] * 27 + [8], [7] * 255, [6] * 8 + [7] * 247 + [8]):
             lines = [".text"]
             previous = 0
             for i, at in enumerate(offsets):
                 if at > previous:
                     lines.append(f".zero {at - previous}")
-                prefix = "mir_" if i % 2 else "n"
+                # At offsets 0 and 1, same-kind duplicates count as shared but not both.
+                # With 32 rows, the MIR bit for offset 7 is bit 63 and offset 8 starts a word.
+                prefix = "mir_" if at == 1 or (at > 1 and i % 2) else "n"
                 lines.append(f"cerune_origin_{prefix}{i}:")
                 previous = at
             subprocess.run([args.clang, "--target=x86_64-unknown-linux-gnu",
                             "-x", "assembler", "-c", "-", "-o", obj],
                            input=("\n".join(lines) + "\n").encode("ascii"), check=True)
-            offset, names, summary = origin_reference(args.nm, obj, True)
+            offset, names, summary, kinds = origin_reference(args.nm, obj, True)
             # 512 KiB is reserved for input. A table with one i64 per byte
             # of the 4096-byte text would exceed the 16 KiB left for arrays.
             verify(f"{len(offsets)} rows", [str(offset)], [*names, summary], heap=528 * 1024)
+            verify(f"{len(offsets)} rows by kind", ["--by-kind"], [kinds, summary], heap=528 * 1024)
             print(f"{len(offsets)} rows: {len(names)} names at {offset}, routes match nm")
 
         if args.saved_origins:

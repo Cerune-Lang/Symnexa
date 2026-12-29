@@ -78,6 +78,26 @@ The [reader](origins.ceru) uses the row count to choose enough bits for every sy
 
 For example, [the million-row ELF](https://github.com/Cerune-Lang/Cerune/issues/610#issuecomment-7880781394) has 4,059,119 bytes of `.text`. Its 4,059,120 counters take 10,824,320 bytes. Allow additional array space for the input file and the names selected for display.
 
+### Count offsets with both source and MIR labels
+
+Use `--by-kind` to see how many offsets in the machine code you can trace to both the source and MIR. Run this command on the `input.o` created above.
+
+```sh
+cerune project run origins --manifest Cerune.toml --allow-read . --permissions-sha256 <SHA-256> --file-root target/inspect -- --by-kind
+```
+
+For the Linux example above, Cerune v0.12.0 prints this extra line just before the usual summary.
+
+```text
+{source_only: 0, mir_only: 1, both: 12}
+```
+
+Zero offsets have only source labels, one has only MIR labels and twelve have both. Their sum is the 13 offsets counted by `positions`. For example, two source labels alone at one offset add one to both `source_only` and `shared`. Adding a MIR label there decreases `source_only` by one and increases `both` by one.
+
+To specify a read limit and an offset as well, end the command with `-- --max-bytes 65536 --by-kind 3264`. The names at that offset come first, followed by the breakdown and usual summary for the whole file.
+
+With `--by-kind`, each counter uses two extra bits to record the presence of source and MIR labels. In the million-row example above, each offset takes 22 bits. Two counters fit in a 64-bit word, so the table uses 16,236,480 bytes.
+
 ### Inspect a Windows object
 
 In the example above, change the `emit-obj` target to `x86_64-pc-windows-msvc`. Create `input.o` in a fresh directory and point `--file-root` there. The first two bytes `64 86` select the [COFF reader](lib/coff.ceru).
